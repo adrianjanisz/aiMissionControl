@@ -1,4 +1,4 @@
-// The app's own background music, written for Event Horizon: alone in the dark, a slow climb, the whole organ at once,
+// "Event Horizon", the app's own background music: alone in the dark, a slow climb, the whole organ at once,
 // and silence again. Runs in a page, because it is played by the browser's audio engine. See music.mjs.
 
 export const RATE = 48_000;

@@ -22,7 +22,7 @@ const wait = (ms) => new Promise((done) => setTimeout(done, Number(ms)));
 registerScheme();
 app.commandLine.appendSwitch('force_high_performance_gpu');
 // Its own profile, so several can run at once and none touches the real app's data.
-app.setPath('userData', path.join(tmpdir(), `event-horizon-shot-${process.pid}`));
+app.setPath('userData', path.join(tmpdir(), `mission-control-shot-${process.pid}`));
 setTimeout(() => {
   console.error('Gave up after 60 seconds.');
   app.exit(2);

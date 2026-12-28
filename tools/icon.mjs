@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-app.setPath('userData', path.join(tmpdir(), `event-horizon-icon-${process.pid}`));
+app.setPath('userData', path.join(tmpdir(), `mission-control-icon-${process.pid}`));
 const assets = path.resolve('assets');
 
 app.whenReady().then(async () => {

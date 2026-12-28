@@ -1,6 +1,6 @@
 # How the pieces fit
 
-Event Horizon is an Electron app with no build step. Edit a file, reopen the app, see the change.
+AI Mission Control is an Electron app with no build step. Edit a file, reopen the app, see the change.
 
 ```
 src/main/       Node side: window, agent engine, saving to disk
@@ -84,7 +84,7 @@ type Item =
 list(): Promise<Agent[]>
 transcript(id): Promise<Item[]>
 create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
-  // no cwd: a folder is made in Documents/Event Horizon. No name: the first message names the agent and its folder
+  // no cwd: a folder is made in Documents/AI Mission Control. No name: the first message names the agent and its folder
 send(id, text): Promise<void>        // while working, the message is queued for the agent
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>

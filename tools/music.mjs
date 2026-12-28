@@ -23,7 +23,7 @@ const PAGE = `<!doctype html><script type="module">
   }
 </script>`;
 
-app.setPath('userData', path.join(tmpdir(), `event-horizon-music-${process.pid}`));
+app.setPath('userData', path.join(tmpdir(), `mission-control-music-${process.pid}`));
 protocol.registerSchemesAsPrivileged([{ scheme: 'tool', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
 app.whenReady().then(() => {
