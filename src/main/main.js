@@ -233,7 +233,10 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
+    // The page may put text on the clipboard (the Copy buttons) and nothing else.
+    const allowed = (permission) => permission === 'clipboard-sanitized-write';
+    session.defaultSession.setPermissionRequestHandler((_contents, permission, answer) => answer(allowed(permission)));
+    session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed(permission));
     serveApp();
     if (!DEMO) startEngine();
     createWindow();
