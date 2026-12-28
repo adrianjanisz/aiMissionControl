@@ -17,8 +17,16 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/Event Horizon`.
 - Agents ask before they change files or run commands, unless you switch that agent to "Edit files freely".
+- Pick the Claude model and effort per chat, when you launch it or later under the message box.
 - Closing the window while agents are working keeps them running in the tray.
 - Chats are saved in `%APPDATA%/Event Horizon` and carry on after a restart.
+- **Delete chat** moves the chat, Claude's memory of it and the folder the app made to the Recycle Bin. A folder you chose yourself is never deleted.
+
+## Dictation
+
+Press the microphone (or Ctrl+D in a message box), speak, and press it again. Esc throws it away. Nothing is sent until you send it.
+
+The first time it downloads a speech model once, about 410 MB (`whisper-small.en` from Hugging Face). After that it runs on your PC and your voice stays there. English only.
 
 There is no build step. Change a file, press F5 for the page (or reopen the app for `src/main`), and see it. F12 opens developer tools.
 

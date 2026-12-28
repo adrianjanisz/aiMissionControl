@@ -1,6 +1,8 @@
 // The chat panel: header, conversation, whatever the agent is waiting for, and the message box.
 import { createComposer } from './composer.js';
+import { createDeletion } from './deletion.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
+import { createModelPicker } from './model.js';
 import { createRequest } from './request.js';
 import { createTranscript } from './transcript.js';
 import { MODES, STATUS_WORDS, baseName } from './words.js';
@@ -14,7 +16,7 @@ function savedWidth() {
   return width >= MIN_WIDTH ? width : START_WIDTH;
 }
 
-export function createPanel({ store, bridge, blocked, onInset }) {
+export function createPanel({ store, bridge, models, blocked, onInset }) {
   // --- Header ---
   const name = button({ class: 'head-name', title: 'Rename (F2)' });
   const nameInput = h('input', { class: 'field head-rename', type: 'text', maxlength: 80, 'aria-label': 'Name', hidden: true });
@@ -24,7 +26,6 @@ export function createPanel({ store, bridge, blocked, onInset }) {
   const status = h('p', { class: 'head-status' }, statusIcon, statusWord, activity);
   const folderName = h('span');
   const folder = button({ class: 'head-folder' }, icon('folder'), folderName);
-  const mode = h('select', { class: 'select', 'aria-label': 'Permissions' }, MODES.map((entry) => h('option', { value: entry.value }, entry.label)));
   const more = button({ class: 'icon-btn', 'aria-label': 'More', title: 'More', 'aria-expanded': 'false' }, icon('more'));
   const close = button({ class: 'icon-btn', 'aria-label': 'Back to the map', title: 'Back to the map (Esc)' }, icon('close'));
   const problem = h('p', { class: 'problem', role: 'alert', hidden: true });
@@ -34,7 +35,7 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     { class: 'head' },
     h('div', { class: 'head-top' }, h('h2', null, name), nameInput, more, close),
     status,
-    h('div', { class: 'head-row' }, folder, mode),
+    folder,
     problem,
     menu,
   );
@@ -43,6 +44,7 @@ export function createPanel({ store, bridge, blocked, onInset }) {
   const transcript = createTranscript();
   const asks = h('div', { class: 'asks', hidden: true });
   const composer = createComposer({
+    bridge,
     blocked,
     onSend(id, text) {
       if (id === current) transcript.toLatest();
@@ -50,6 +52,16 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     },
     onStop: (id) => bridge.interrupt(id),
   });
+  // What the next reply runs with, next to where it is asked for.
+  const mode = h('select', { class: 'select quiet', 'aria-label': 'Permissions' }, MODES.map((entry) => h('option', { value: entry.value }, entry.label)));
+  const picker = createModelPicker({
+    models,
+    look: 'quiet',
+    onModel: (value) => attempt('Could not change the model', (id) => bridge.setModel(id, value), complainBelow),
+    onEffort: (value) => attempt('Could not change the effort', (id) => bridge.setEffort(id, value), complainBelow),
+  });
+  const toolProblem = h('p', { class: 'problem', role: 'alert', hidden: true });
+  const tools = h('div', { class: 'tools' }, toolProblem, mode, picker.el);
   const edge = h('div', {
     class: 'panel-edge',
     role: 'separator',
@@ -58,7 +70,7 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     'aria-label': 'Panel width',
     title: 'Drag to resize',
   });
-  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, composer.el);
+  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, composer.el, tools);
 
   let current = null;
   let returnTo = null;
@@ -68,23 +80,33 @@ export function createPanel({ store, bridge, blocked, onInset }) {
   let answered = false; // the last one was answered from here, so the focus is ours to place
   const requests = new Map(); // pending id -> { agentId, view }, so half-filled answers survive a switch
   const marking = new Set();
+  const deletions = new Map(); // agent id -> the view of a deletion that is running
+  const missed = new Map(); // agent id -> why a deletion failed while another agent was on screen
+
+  let deletion = null; // the view in the menu, while it asks
 
   const agent = () => store.agents.get(current);
+  const isRunning = (it) => it.status === 'working' || it.status === 'needs';
 
   function complain(text) {
     problem.hidden = text === '';
     problem.textContent = text;
   }
 
+  function complainBelow(text) {
+    toolProblem.hidden = text === '';
+    toolProblem.textContent = text;
+  }
+
   /** Runs a call for the agent on screen and shows what went wrong, if it is still on screen. */
-  async function attempt(what, call) {
+  async function attempt(what, call, say = complain) {
     const id = current;
-    complain('');
+    say('');
     try {
       await call(id);
       return true;
     } catch (reason) {
-      if (id === current) complain(`${what}: ${explain(reason, 'something went wrong.')}`);
+      if (id === current) say(`${what}: ${explain(reason, 'something went wrong.')}`);
       return false;
     }
   }
@@ -172,36 +194,42 @@ export function createPanel({ store, bridge, blocked, onInset }) {
   // --- Menu ---
   function openMenu() {
     const rename = button({ class: 'menu-item', onclick: startRename }, 'Rename', h('span', { class: 'key' }, 'F2'));
-    const remove = button({ class: 'menu-item', onclick: confirmRemove }, 'Remove from map');
+    const remove = button({ class: 'menu-item danger', onclick: confirmDelete }, 'Delete chat');
     menu.replaceChildren(rename, remove);
     menu.hidden = false;
     more.setAttribute('aria-expanded', 'true');
-    rename.focus();
+    if (deletions.has(current)) confirmDelete();
+    else rename.focus();
   }
 
-  function confirmRemove() {
-    const busy = ['working', 'needs'].includes(agent().status);
-    const keep = button({ class: 'btn', onclick: () => closeMenu() }, 'Keep it');
-    const remove = button({ class: 'btn danger' }, 'Remove');
-    remove.addEventListener('click', async () => {
-      remove.disabled = keep.disabled = true;
-      if (!(await attempt('Could not remove it', (id) => bridge.remove(id)))) closeMenu();
-    });
-    menu.replaceChildren(
-      h(
-        'div',
-        { class: 'menu-confirm', role: 'group', 'aria-label': 'Remove from map' },
-        h('p', null, busy ? 'Stop this agent and remove it from the map?' : 'Remove this agent from the map?'),
-        h('p', { class: 'soft' }, 'Its folder and files stay on disk.'),
-        h('div', { class: 'ask-row' }, remove, keep),
-      ),
-    );
-    keep.focus();
+  function confirmDelete() {
+    const id = current;
+    deletion = deletions.get(id);
+    if (!deletion) {
+      const view = createDeletion({
+        bridge,
+        id,
+        onKeep: () => closeMenu(),
+        onStart: () => deletions.set(id, view),
+        onFailed(text) {
+          deletions.delete(id);
+          if (menu.contains(view.el) && !menu.hidden) return;
+          if (id === current) complain(text);
+          else missed.set(id, text);
+        },
+      });
+      deletion = view;
+    }
+    deletion.setBusy(isRunning(agent()));
+    menu.replaceChildren(deletion.el);
+    deletion.focus();
   }
 
   function closeMenu(refocus = true) {
     if (menu.hidden) return false;
     menu.hidden = true;
+    menu.replaceChildren();
+    deletion = null;
     more.setAttribute('aria-expanded', 'false');
     if (refocus) more.focus();
     return true;
@@ -215,7 +243,7 @@ export function createPanel({ store, bridge, blocked, onInset }) {
   close.addEventListener('click', () => store.select(null));
   folder.addEventListener('click', () => attempt('Could not open the folder', (id) => bridge.openFolder(id)));
   mode.addEventListener('change', async () => {
-    const ok = await attempt('Could not change permissions', (id) => bridge.setMode(id, mode.value));
+    const ok = await attempt('Could not change permissions', (id) => bridge.setMode(id, mode.value), complainBelow);
     if (!ok) drawHeader();
   });
 
@@ -233,6 +261,8 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     setText(folderName, baseName(it.cwd));
     folder.title = `Open ${it.cwd}`;
     if (mode.value !== it.mode) mode.value = it.mode;
+    picker.set({ model: it.model ?? '', effort: it.effort ?? '', busy: isRunning(it) });
+    deletion?.setBusy(isRunning(it));
     composer.setStatus(it.status);
     transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null);
   }
@@ -321,7 +351,10 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     if (!wasOpen) returnTo = document.activeElement;
     endRename(false);
     closeMenu(false);
-    complain('');
+    picker.close(false);
+    complainBelow('');
+    complain(missed.get(id) ?? '');
+    missed.delete(id);
     current = id;
     request = null;
     answered = false;
@@ -343,6 +376,7 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     const hadFocus = el.contains(document.activeElement) || document.activeElement === document.body;
     endRename(false);
     closeMenu(false);
+    picker.close(false);
     current = null;
     request = null;
     el.classList.remove('open');
@@ -361,6 +395,8 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     }
     if (change.type === 'removed') {
       composer.forget(change.id);
+      deletions.delete(change.id);
+      missed.delete(change.id);
       for (const [id, entry] of requests) if (entry.agentId === change.id) requests.delete(id);
       return;
     }
@@ -384,7 +420,7 @@ export function createPanel({ store, bridge, blocked, onInset }) {
     rename: () => current !== null && startRename(),
     /** One step back inside the panel. False when there is nothing left to close but the panel itself. */
     back() {
-      if (!menu.hidden) return closeMenu();
+      if (picker.close() || closeMenu()) return true;
       if (!nameInput.hidden) {
         endRename(false);
         return true;

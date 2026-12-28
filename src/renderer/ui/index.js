@@ -2,6 +2,7 @@
 import { h, setText } from './dom.js';
 import { createForm } from './create.js';
 import { linkAddress } from './markdown.js';
+import { createModels } from './model.js';
 import { createPanel } from './panel.js';
 import { createSignIn } from './signin.js';
 import { createTitlebar } from './titlebar.js';
@@ -98,11 +99,13 @@ export function createUI({ root, store, bridge }) {
     for (const fn of insetListeners) fn(px);
   }
 
+  const models = createModels({ store, bridge });
   const signIn = createSignIn({ store, bridge });
   let formWaiting = false; // the form was put away until there is an account
 
   const form = createForm({
     bridge,
+    models,
     blocked() {
       if (!signIn.isNeeded()) return false;
       form.close({ refocus: false });
@@ -119,6 +122,7 @@ export function createUI({ root, store, bridge }) {
   const panel = createPanel({
     store,
     bridge,
+    models,
     blocked() {
       if (!signIn.isNeeded()) return false;
       signIn.ask('Your message is kept until you have signed in.');
@@ -166,7 +170,7 @@ export function createUI({ root, store, bridge }) {
     if (event.key === 'Escape') {
       // An open drop-down closes itself.
       if (root.querySelector('select:open')) return;
-      if (form.close() || panel.back()) event.preventDefault();
+      if (form.back() || panel.back()) event.preventDefault();
       else if (store.selected !== null) {
         event.preventDefault();
         store.select(null);

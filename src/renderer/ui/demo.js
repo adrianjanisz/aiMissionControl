@@ -5,7 +5,7 @@
 //   ui/demo.html?live=0         agents stay as they are
 //   ui/demo.html?bright=1       a bright background, to check that text stays readable
 //
-// window.demo = { store, ui, bridge, calls, emit, patch, fail }
+// window.demo = { store, ui, bridge, calls, emit, patch, fail, answer, slow, id }
 import { createMockBridge } from '../mock-bridge.js';
 import { createStore } from '../store.js';
 import { createUI } from './index.js';
@@ -24,12 +24,15 @@ const mock = createMockBridge({
 const listeners = new Set();
 const calls = []; // every call made to the bridge: [name, ...arguments]
 const failing = new Map(); // name -> message
+const answers = new Map(); // name -> what the call gives back
+const delays = new Map(); // name -> ms
 const bridge = {};
 for (const [name, run] of Object.entries(mock)) {
-  bridge[name] = (...args) => {
+  bridge[name] = async (...args) => {
     calls.push([name, ...args]);
-    if (failing.has(name)) return Promise.reject(new Error(failing.get(name)));
-    return run(...args);
+    if (delays.has(name)) await new Promise((done) => setTimeout(done, delays.get(name)));
+    if (failing.has(name)) throw new Error(failing.get(name));
+    return answers.has(name) ? structuredClone(answers.get(name)) : run(...args);
   };
 }
 bridge.onEvent = (fn) => {
@@ -57,6 +60,10 @@ window.demo = {
   patch: (id, changes) => emit({ type: 'agent', agent: { ...store.agents.get(id), ...changes } }),
   /** Makes a call fail from now on; no message makes it work again. */
   fail: (name, message) => (message ? failing.set(name, message) : failing.delete(name)),
+  /** Gives a call a fixed answer from now on; no value gives it its own answer back. */
+  answer: (name, value) => (value === undefined ? answers.delete(name) : answers.set(name, value)),
+  /** Makes a call take this many ms longer. */
+  slow: (name, ms) => delays.set(name, ms),
   /** An agent's id from its name. */
   id: (name) => [...store.agents.values()].find((agent) => agent.name === name)?.id,
 };

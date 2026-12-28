@@ -1,9 +1,23 @@
 // The new-agent form. Closing it keeps everything that was typed.
 import { button, explain, h, icon, setText } from './dom.js';
+import { createDictation } from './dictation.js';
+import { createModelPicker } from './model.js';
 import { MODES, nameFromPrompt } from './words.js';
 
-export function createForm({ bridge, blocked, onCreated }) {
+const MODEL_KEY = 'event-horizon.model';
+
+function savedModel() {
+  try {
+    const { model, effort } = JSON.parse(localStorage.getItem(MODEL_KEY)) ?? {};
+    return { model: String(model ?? ''), effort: String(effort ?? '') };
+  } catch {
+    return { model: '', effort: '' };
+  }
+}
+
+export function createForm({ bridge, models, blocked, onCreated }) {
   const prompt = h('textarea', { class: 'field form-prompt', rows: 4, id: 'new-prompt', 'aria-describedby': 'new-problem' });
+  const dictation = createDictation({ bridge, input: prompt });
   const name = h('input', { class: 'field', type: 'text', id: 'new-name', maxlength: 80, placeholder: 'Taken from the prompt', autocomplete: 'off' });
 
   const folderText = h('span', { class: 'form-folder-text' });
@@ -19,6 +33,31 @@ export function createForm({ bridge, blocked, onCreated }) {
   });
   setText(about, MODES[0].about);
 
+  let wanted = savedModel(); // what was last asked for, even while it is not on offer
+  const picker = createModelPicker({
+    models,
+    look: 'field',
+    onModel: (model) => want({ model, effort: offered().effort }),
+    onEffort: (effort) => want({ model: offered().model, effort }),
+  });
+  picker.opener.id = 'new-model';
+
+  /** The model and effort to launch with: `wanted`, as far as it is on offer now. */
+  function offered() {
+    const model = models.find(wanted.model);
+    if (!model) return { model: '', effort: '' };
+    return { model: model.value, effort: model.efforts.includes(wanted.effort) ? wanted.effort : '' };
+  }
+
+  function want(next) {
+    wanted = next;
+    wanted = offered();
+    picker.set(wanted);
+  }
+
+  models.onChange(() => picker.set(offered()));
+  picker.set(offered());
+
   const problem = h('p', { class: 'problem', id: 'new-problem', role: 'alert', hidden: true });
   const launch = h('button', { type: 'submit', class: 'btn primary' }, 'Launch');
   const close = button({ class: 'icon-btn', 'aria-label': 'Close', title: 'Close (Esc)' }, icon('close'));
@@ -30,10 +69,14 @@ export function createForm({ bridge, blocked, onCreated }) {
     h(
       'div',
       { class: 'form-body' },
-      h('label', { class: 'form-label', for: 'new-prompt' }, 'What should it work on?'),
+      h('div', { class: 'dictation-row' }, h('label', { class: 'form-label', for: 'new-prompt' }, 'What should it work on?'), dictation.el),
       prompt,
-      h('label', { class: 'form-label', for: 'new-name' }, 'Name ', h('span', { class: 'soft' }, '(optional)')),
-      name,
+      h(
+        'div',
+        { class: 'form-pair' },
+        h('div', null, h('label', { class: 'form-label', for: 'new-name' }, 'Name ', h('span', { class: 'soft' }, '(optional)')), name),
+        h('div', null, h('label', { class: 'form-label', for: 'new-model' }, 'Model and effort'), picker.el),
+      ),
       h('p', { class: 'form-label' }, 'Folder'),
       h('div', { class: 'form-folder' }, icon('folder'), folderText, clearFolder, chooseFolder),
       h('fieldset', { class: 'form-modes' }, h('legend', { class: 'form-label' }, 'Permissions'), h('div', { class: 'segments' }, modes.map((entry) => entry.el))),
@@ -92,6 +135,7 @@ export function createForm({ bridge, blocked, onCreated }) {
 
   async function submit() {
     if (sending) return;
+    if (dictation.active) return void dictation.stop(); // finish writing first, never launch without the words
     const text = prompt.value.trim();
     if (!text) {
       complain('Write what it should work on first.');
@@ -102,10 +146,16 @@ export function createForm({ bridge, blocked, onCreated }) {
     sending = launch.disabled = true;
     setText(launch, 'Launching');
     complain('');
-    const request = { name: name.value.trim() || nameFromPrompt(text) || 'New agent', prompt: text, mode: modes.find((entry) => entry.input.checked).input.value };
+    const request = {
+      name: name.value.trim() || nameFromPrompt(text) || 'New agent',
+      prompt: text,
+      mode: modes.find((entry) => entry.input.checked).input.value,
+      ...offered(),
+    };
     if (cwd) request.cwd = cwd;
     try {
       const agent = await bridge.create(request);
+      localStorage.setItem(MODEL_KEY, JSON.stringify(wanted));
       reset();
       onCreated(agent);
     } catch (reason) {
@@ -150,11 +200,14 @@ export function createForm({ bridge, blocked, onCreated }) {
     },
     close({ refocus = true } = {}) {
       if (el.hidden) return false;
+      picker.close(false);
       el.hidden = true;
       const visible = returnTo?.isConnected && returnTo !== document.body && returnTo.checkVisibility();
       if (refocus && visible) returnTo.focus({ preventScroll: true });
       return true;
     },
+    /** One step back: the open list of models, then the form. False when there was nothing to close. */
+    back: () => picker.close() || api.close(),
   };
   close.addEventListener('click', () => api.close());
   return api;

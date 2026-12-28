@@ -26,8 +26,26 @@ export const MODES = [
   },
 ];
 
+const EFFORT_WORDS = { '': 'Default', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+
+export const effortWord = (effort) => EFFORT_WORDS[effort] ?? effort;
+
+/** A model's name for a small button: "Default (Opus 5.6)" becomes "Opus 5.6" when that is a model on the list. */
+export function modelWord(model, list) {
+  if (model.name === 'Default') return 'Default model';
+  const behind = /^Default \((.+)\)$/.exec(model.name)?.[1];
+  return list.some((other) => other.name === behind) ? behind : model.name;
+}
+
 export function baseName(path) {
   return path.split(/[\\/]+/).filter(Boolean).at(-1) ?? path;
+}
+
+/** Counting stops at 1000, so that many means "at least". */
+export function fileCount(files) {
+  if (files === 0) return 'empty';
+  if (files === 1) return '1 file';
+  return files < 1000 ? `${files} files` : 'over 1,000 files';
 }
 
 const plural = (count, one, many) => (count === 1 ? one : many.replace('#', count));
