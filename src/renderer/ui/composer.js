@@ -1,0 +1,110 @@
+// The message box. Each agent keeps its own unsent draft.
+import { button, explain, h, icon } from './dom.js';
+
+export function createComposer({ onSend, onStop, blocked }) {
+  const input = h('textarea', { class: 'compose-input', rows: 1, 'aria-label': 'Message', 'aria-describedby': 'compose-hint compose-error' });
+  const hint = h('span', { class: 'compose-hint', id: 'compose-hint' });
+  const stop = button({ class: 'btn compose-stop', hidden: true }, icon('stop'), 'Stop');
+  const send = h('button', { type: 'submit', class: 'btn primary compose-send', 'aria-label': 'Send', title: 'Send (Enter)' }, icon('send'));
+  const error = h('p', { class: 'problem', id: 'compose-error', role: 'alert', hidden: true });
+  const el = h(
+    'form',
+    { class: 'compose' },
+    error,
+    h('div', { class: 'compose-box' }, input, h('div', { class: 'compose-row' }, hint, stop, send)),
+  );
+
+  const drafts = new Map(); // agent id -> text
+  const problems = new Map(); // agent id -> text
+  let id = null;
+  let typedAt = 0;
+
+  function draw() {
+    const problem = problems.get(id) ?? '';
+    error.hidden = problem === '';
+    error.textContent = problem;
+    send.disabled = input.value.trim() === '';
+  }
+
+  function setDraft(agentId, text) {
+    if (text) drafts.set(agentId, text);
+    else drafts.delete(agentId);
+    if (agentId === id && input.value !== text) input.value = text;
+  }
+
+  async function submit() {
+    const text = input.value.trim();
+    if (!text || id === null) return;
+    const to = id;
+    if (blocked()) {
+      problems.set(to, 'Sign in to Claude first. Your message stays here.');
+      draw();
+      return;
+    }
+    setDraft(to, '');
+    problems.delete(to);
+    draw();
+    try {
+      await onSend(to, text);
+    } catch (reason) {
+      const since = drafts.get(to);
+      setDraft(to, since ? `${text}\n\n${since}` : text);
+      problems.set(to, `Not sent: ${explain(reason, 'something went wrong. Try again.')}`);
+      draw();
+    }
+  }
+
+  input.addEventListener('input', () => {
+    typedAt = performance.now();
+    if (input.value) drafts.set(id, input.value);
+    else drafts.delete(id);
+    problems.delete(id);
+    draw();
+  });
+  input.addEventListener('keydown', (event) => {
+    typedAt = performance.now();
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    if (!event.repeat) submit();
+  });
+  el.addEventListener('submit', (event) => {
+    event.preventDefault();
+    submit();
+    input.focus();
+  });
+  stop.addEventListener('click', async () => {
+    const at = id;
+    stop.disabled = true;
+    input.focus();
+    try {
+      await onStop(at);
+    } catch (reason) {
+      problems.set(at, `Could not stop it: ${explain(reason, 'something went wrong.')}`);
+      draw();
+    } finally {
+      stop.disabled = false;
+    }
+  });
+
+  return {
+    el,
+    input,
+    /** True while someone is in the middle of writing, so nothing should take the focus away. */
+    isBusy: () => document.activeElement === input && (input.value !== '' || performance.now() - typedAt < 1500),
+    forget(agentId) {
+      drafts.delete(agentId);
+      problems.delete(agentId);
+    },
+    setAgent(agentId) {
+      id = agentId;
+      input.value = drafts.get(agentId) ?? '';
+      draw();
+    },
+    setStatus(status) {
+      const running = status === 'working' || status === 'needs';
+      stop.hidden = !running;
+      hint.textContent = running ? 'Will be read next' : '';
+      input.placeholder = running ? 'Add something' : 'Write a message';
+    },
+  };
+}

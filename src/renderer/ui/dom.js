@@ -1,0 +1,114 @@
+// Small helpers for building the interface. Text always goes in as text, never as HTML.
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** h('button', { class: 'x', onclick: fn }, 'Label', child) */
+export function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props ?? {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else el.setAttribute(key === 'class' ? 'class' : key, value === true ? '' : value);
+  }
+  el.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  return el;
+}
+
+export function button(props, ...children) {
+  return h('button', { type: 'button', ...props }, ...children);
+}
+
+/** Writes only when the text really changed, so frequent updates cost nothing. */
+export function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+// Drawn on a 16 unit grid. 'dot' shapes are filled, everything else is a line.
+const ICONS = {
+  plus: [['path', { d: 'M8 3v10M3 8h10' }]],
+  close: [['path', { d: 'M4 4l8 8M12 4l-8 8' }]],
+  more: [
+    ['circle', { cx: 3.5, cy: 8, r: 1.2, class: 'dot' }],
+    ['circle', { cx: 8, cy: 8, r: 1.2, class: 'dot' }],
+    ['circle', { cx: 12.5, cy: 8, r: 1.2, class: 'dot' }],
+  ],
+  folder: [['path', { d: 'M2 12.5v-9h4.2l1.6 2H14v7z' }]],
+  chevron: [['path', { d: 'M6 4l4 4-4 4' }]],
+  down: [['path', { d: 'M8 3v10M4 9l4 4 4-4' }]],
+  send: [['path', { d: 'M8 13V3M4 7l4-4 4 4' }]],
+  stop: [['rect', { x: 4, y: 4, width: 8, height: 8, rx: 1, class: 'dot' }]],
+  tick: [['path', { d: 'M3.5 8.5l3 3 6-7' }]],
+  box: [['rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 }]],
+  boxed: [
+    ['rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 }],
+    ['path', { d: 'M5.5 8.2l1.8 1.8 3.2-3.8' }],
+  ],
+  // The app's mark: light bent into a ring, and the disk crossing in front of it.
+  mark: [
+    ['circle', { cx: 8, cy: 7.6, r: 4.9 }],
+    ['path', { d: 'M.6 8.9C4 10.9 12 10.9 15.4 8.9 12 9.6 4 9.6.6 8.9z', class: 'dot' }],
+  ],
+  // One shape per status, so none of them depends on colour.
+  idle: [['circle', { cx: 8, cy: 8, r: 4.5 }]],
+  working: [
+    ['path', { d: 'M8 2.8A5.2 5.2 0 1 1 2.8 8' }],
+    ['circle', { cx: 4.3, cy: 4.3, r: 1.5, class: 'dot' }],
+  ],
+  needs: [
+    ['circle', { cx: 8, cy: 8, r: 5.8 }],
+    ['path', { d: 'M8 4.9v3.6' }],
+    ['circle', { cx: 8, cy: 11, r: 0.9, class: 'dot' }],
+  ],
+  done: [['path', { d: 'M3 8.5l3.4 3.4L13 4.6' }]],
+  error: [
+    ['path', { d: 'M8 2.6l6 10.8H2z' }],
+    ['path', { d: 'M8 6.8v2.8' }],
+    ['circle', { cx: 8, cy: 11.4, r: 0.7, class: 'dot' }],
+  ],
+};
+
+export function icon(name, extra = '') {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `icon icon-${name} ${extra}`.trim());
+  for (const [tag, attrs] of ICONS[name]) {
+    const shape = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attrs)) shape.setAttribute(key, value);
+    svg.append(shape);
+  }
+  return svg;
+}
+
+/** Swaps the icon inside a holder only when it changes, so a running animation is not restarted. */
+export function setIcon(holder, name) {
+  if (holder.dataset.icon === name) return;
+  holder.dataset.icon = name;
+  holder.replaceChildren(icon(name));
+}
+
+/** A sentence for a failed call, without the wrapper Electron puts around it. */
+export function explain(error, fallback) {
+  const text = String(error?.message ?? error ?? '')
+    .replace(/^Error invoking remote method '[^']*':\s*/, '')
+    .replace(/^(?:\w*Error:\s*)+/, '')
+    .trim();
+  return text || fallback;
+}
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // The clipboard API can be refused while the window is not focused.
+    const holder = h('textarea', { class: 'offscreen', 'aria-hidden': 'true' });
+    holder.value = text;
+    document.body.append(holder);
+    const before = document.activeElement;
+    holder.select();
+    const ok = document.execCommand('copy');
+    holder.remove();
+    before?.focus?.({ preventScroll: true });
+    return ok;
+  }
+}
