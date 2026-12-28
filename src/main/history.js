@@ -1,0 +1,94 @@
+// Turns a chat that Claude Code saved into the items the page shows (docs/CONTRACT.md).
+import { describeTool, resultText } from './describe.js';
+
+const OUTPUT_LIMIT = 8_000; // characters of a tool's output that are kept
+
+// Notes that Claude's own programs put between your words.
+const HIDDEN = /<(system-reminder|task-notification|local-command-[a-z]+|command-message|ide_[a-z_]+)\b[^>]*>[\s\S]*?<\/\1>/g;
+const COMMAND = /<command-name>([\s\S]*?)<\/command-name>(?:\s*<command-args>([\s\S]*?)<\/command-args>)?/g;
+const PASTED = /<\/?pasted_content\b[^>]*>\n?/g;
+
+const timeOf = (row) => Date.parse(row.timestamp ?? '') || 0;
+
+/** When the newest message was written, in ms. */
+export const lastTime = (rows) => rows.reduce((last, row) => Math.max(last, timeOf(row)), 0);
+
+/** Only what was written after `time`. */
+export const rowsAfter = (rows, time) => rows.filter((row) => timeOf(row) > time);
+
+function yourWords(row) {
+  if (row.origin?.kind === 'task-notification') return '';
+  if (row.origin?.kind === 'peer') return `From another chat: ${row.origin.body ?? ''}`.trim();
+  const { content } = row.message;
+  const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+  return parts
+    .map((part) => {
+      if (part.type === 'image') return '[Picture]';
+      if (part.type === 'document') return '[File]';
+      if (part.type !== 'text') return '';
+      return part.text
+        .replace(HIDDEN, '')
+        .replace(COMMAND, (_all, name, args) => `${name} ${args ?? ''}`.trim())
+        .replace(PASTED, '')
+        .trim();
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * rows     messages from the SDK's getSessionMessages, oldest first
+ * cwd      the agent's folder, to shorten paths
+ * known    (id) => an item that is already shown, so a late result finds its step
+ * running  the chat is being worked on, so steps without a result are still going
+ * whole    these rows are everything there is, not just the newest part
+ */
+export function itemsFromRows(rows, { cwd = '', known = () => undefined, running = false, whole = true } = {}) {
+  const items = new Map();
+  const put = (item) => items.set(item.id, item);
+
+  for (const row of rows) {
+    if (row.parent_tool_use_id || (row.is_meta && !row.isCompactSummary && row.origin?.kind !== 'peer')) continue;
+    const at = timeOf(row);
+    const { content } = row.message ?? {};
+    if (!content) continue;
+
+    if (row.type === 'assistant') {
+      content.forEach?.((block, n) => {
+        if (block.type === 'text' && block.text.trim()) {
+          put({ id: `${row.uuid}-${n}`, kind: 'assistant', text: block.text, streaming: false, at });
+        } else if (block.type === 'tool_use') {
+          const { doing, detail } = describeTool(block.name, block.input, cwd);
+          put({ id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: running ? 'running' : 'error', output: '', at });
+        }
+      });
+      continue;
+    }
+    if (row.type !== 'user') continue;
+
+    if (row.isCompactSummary) {
+      if (whole) {
+        put({
+          id: row.uuid, kind: 'notice', tone: 'info', at,
+          text: 'Claude shortened this chat to make room. Older messages may still be there in the Claude app.',
+        });
+      }
+      continue;
+    }
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (block.type !== 'tool_result') continue;
+        const step = items.get(block.tool_use_id) ?? known(block.tool_use_id);
+        if (step) put({ ...step, status: block.is_error ? 'error' : 'ok', output: resultText(block.content, OUTPUT_LIMIT) });
+      }
+      if (content.some((block) => block.type === 'tool_result')) continue;
+    }
+    const text = yourWords(row);
+    if (/^\[Request interrupted/.test(text)) {
+      if (whole) put({ id: row.uuid, kind: 'notice', tone: 'info', text: 'You stopped this turn.', at });
+    } else if (text) {
+      put({ id: row.uuid, kind: 'user', text, at });
+    }
+  }
+  return [...items.values()];
+}

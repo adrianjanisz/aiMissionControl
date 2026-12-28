@@ -1,0 +1,165 @@
+// The chats Claude Code keeps on this PC. The Claude app, the terminal and this app all use the same ones.
+import { execFile, spawn } from 'node:child_process';
+import { createReadStream, watch } from 'node:fs';
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const REST = 1_000; // the least time between two looks at the folder
+
+export class ClaudeChats {
+  #sdk;
+  #claude;
+  #env;
+  #home;
+  #folders = new Map(); // chat id -> its folder, for the ones the SDK does not know it of
+
+  /**
+   * sdk     listSessions, getSessionInfo, getSessionMessages and renameSession
+   * claude  the Claude Code program, and env what it runs with
+   * home    Claude Code's own folder, usually ~/.claude
+   */
+  constructor({ sdk, claude, env, home }) {
+    this.#sdk = sdk;
+    this.#claude = claude;
+    this.#env = env;
+    this.#home = home;
+  }
+
+  /** `chats` are the ones a person started. `known` is every chat there is, also those started by programs. */
+  async list() {
+    const [all, own] = await Promise.all([this.#sdk.listSessions(), this.#sdk.listSessions({ includeProgrammatic: false })]);
+    const byPerson = new Set(own.map((entry) => entry.sessionId));
+    const chats = await Promise.all(
+      all.map(async (entry) => ({
+        id: entry.sessionId,
+        title: entry.customTitle ?? entry.summary ?? '',
+        cwd: entry.cwd ?? (await this.#folderOf(entry.sessionId)),
+        createdAt: entry.createdAt ?? entry.lastModified,
+        updatedAt: entry.lastModified,
+        archived: entry.archived === true,
+        byPerson: byPerson.has(entry.sessionId),
+      })),
+    );
+    return chats.filter((chat) => chat.cwd);
+  }
+
+  /** The SDK only looks at the first part of the file, and a big picture can push the folder out of it. */
+  async #folderOf(id) {
+    if (this.#folders.has(id)) return this.#folders.get(id);
+    let folder = '';
+    const projects = path.join(this.#home, 'projects');
+    for (const project of await readdir(projects).catch(() => [])) {
+      const lines = createInterface({ input: createReadStream(path.join(projects, project, `${id}.jsonl`)) });
+      try {
+        for await (const line of lines) {
+          const found = /"cwd":("(?:[^"\\]|\\.)*")/.exec(line);
+          if (!found) continue;
+          folder = JSON.parse(found[1]);
+          break;
+        }
+      } catch {
+        // Not in this one.
+      }
+      if (folder) break;
+    }
+    this.#folders.set(id, folder);
+    return folder;
+  }
+
+  /** When the chat last changed, or 0 when it is gone. */
+  changedAt = async (id, cwd) => (await this.#sdk.getSessionInfo(id, { dir: cwd }))?.lastModified ?? 0;
+
+  read = (id, cwd) => this.#sdk.getSessionMessages(id, { dir: cwd });
+
+  rename = (id, title, cwd) => this.#sdk.renameSession(id, title, { dir: cwd });
+
+  /** Which chats are open in other Claude windows: id -> 'busy', 'waiting' (for the user) or 'idle'. */
+  open() {
+    return new Promise((done, fail) => {
+      execFile(this.#claude, ['agents', '--json'], { env: this.#env, windowsHide: true, timeout: 15_000 }, (error, stdout) => {
+        try {
+          const rows = JSON.parse(stdout).filter((row) => row.sessionId && row.status);
+          done(new Map(rows.map((row) => [row.sessionId, row.status])));
+        } catch {
+          fail(error ?? new Error('Claude did not say which chats are open.'));
+        }
+      });
+    });
+  }
+
+  /** Opens a chat in the Claude app. It is the same chat there, not a copy. */
+  handOver(id, cwd) {
+    if (!UUID.test(id)) return Promise.reject(new Error('That chat has no valid id.'));
+    return new Promise((done, fail) => {
+      // Claude only does this from a console, so it gets one that nobody sees.
+      const conhost = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'conhost.exe');
+      const run = spawn(conhost, ['--headless', this.#claude, '--desktop', '--resume', id], {
+        cwd, env: this.#env, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      let said = '';
+      run.stdout.on('data', (part) => (said = (said + part).slice(-4_000)));
+      const timer = setTimeout(() => run.kill(), 20_000);
+      run.on('error', () => {
+        clearTimeout(timer);
+        fail(new Error('Claude could not be started.'));
+      });
+      run.on('exit', (code) => {
+        clearTimeout(timer);
+        if (code === 0) done();
+        else fail(new Error(plain(said) || 'The Claude app did not answer.'));
+      });
+    });
+  }
+
+  /** Calls onChats when a chat may have changed and onOpen when one may have been opened, closed or put to work. */
+  follow({ onChats, onOpen }) {
+    const watchers = [];
+    for (const [folder, run] of [['projects', paced(onChats)], ['sessions', paced(onOpen)]]) {
+      run();
+      try {
+        const watcher = watch(path.join(this.#home, folder), { recursive: true }, () => run());
+        watcher.on('error', () => watcher.close());
+        watchers.push(watcher);
+      } catch {
+        // Claude Code has not been used here yet. The next look is when the window gets the focus.
+      }
+    }
+    return () => watchers.forEach((watcher) => watcher.close());
+  }
+}
+
+/** What a console program said, without its colours and cursor moves. */
+export function plain(text) {
+  return text
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[^\S\n]+/g, ' ')
+    .trim();
+}
+
+/** Runs one at a time, and rests ten times as long as it took, so a busy folder never keeps the app busy. */
+export function paced(run, rest = REST) {
+  let running = false;
+  let again = false;
+  return async function next() {
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    const from = performance.now();
+    try {
+      await run();
+    } catch (error) {
+      console.error(`Could not look at Claude's chats: ${error.message}`);
+    }
+    setTimeout(() => {
+      running = false;
+      if (!again) return;
+      again = false;
+      next();
+    }, Math.max(rest, (performance.now() - from) * 10)).unref?.();
+  };
+}
