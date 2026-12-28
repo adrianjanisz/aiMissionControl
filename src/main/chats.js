@@ -6,7 +6,8 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const REST = 1_000; // the least time between two looks at the folder
+const REST = 1_000; // the least time between two looks at the chats
+const OPEN_REST = 400; // the same for which ones are open. That changes seldom, and has to show at once
 
 export class ClaudeChats {
   #sdk;
@@ -118,7 +119,7 @@ export class ClaudeChats {
    * look() asks again by hand, for when Claude Code had no folder to watch yet.
    */
   follow({ onChats, onOpen }) {
-    const runs = { projects: paced(onChats), sessions: paced(onOpen) };
+    const runs = { projects: paced(onChats), sessions: paced(onOpen, OPEN_REST, 1) };
     const watchers = new Map();
     const look = () => {
       for (const [folder, run] of Object.entries(runs)) {
@@ -150,8 +151,8 @@ export function plain(text) {
     .trim();
 }
 
-/** Runs one at a time, and rests ten times as long as it took, so a busy folder never keeps the app busy. */
-export function paced(run, rest = REST) {
+/** Runs one at a time, and rests a multiple of the time it took, so a busy folder never keeps the app busy. */
+export function paced(run, rest = REST, times = 10) {
   let running = false;
   let again = false;
   return async function next() {
@@ -171,6 +172,6 @@ export function paced(run, rest = REST) {
       if (!again) return;
       again = false;
       next();
-    }, Math.max(rest, (performance.now() - from) * 10)).unref?.();
+    }, Math.max(rest, (performance.now() - from) * times)).unref?.();
   };
 }
