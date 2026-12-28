@@ -1,0 +1,39 @@
+import { createMockBridge } from './mock-bridge.js';
+import { createSpace } from './space/index.js';
+import { createStore } from './store.js';
+import { createUI } from './ui/index.js';
+
+const bridge = window.bridge ?? createMockBridge();
+const store = createStore(bridge);
+
+const ui = createUI({ root: document.getElementById('ui'), store, bridge });
+const space = createSpace({
+  container: document.getElementById('space'),
+  onSelect: (id) => store.select(id),
+  onCore: () => ui.openCreate(),
+});
+
+ui.onInset((px) => space.setInset(px));
+
+// Many events can land in one frame; the scene only needs the latest state once.
+let queued = false;
+function syncSpace() {
+  if (queued) return;
+  queued = true;
+  requestAnimationFrame(() => {
+    queued = false;
+    space.sync([...store.agents.values()]);
+  });
+}
+
+store.subscribe((change) => {
+  if (change.type === 'agent' || change.type === 'removed') syncSpace();
+  if (change.type === 'select') space.focus(change.id);
+});
+
+// Clicking a notification opens the agent it was about.
+bridge.onEvent((event) => {
+  if (event.type === 'open') store.select(event.id);
+});
+
+await store.load();

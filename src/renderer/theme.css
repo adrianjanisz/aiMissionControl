@@ -1,0 +1,75 @@
+@font-face {
+  font-family: 'Martian Mono';
+  src: url('/vendor/martian-mono/files/martian-mono-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 100 800;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('/vendor/hanken-grotesk/files/hanken-grotesk-latin-wght-normal.woff2') format('woff2-variations');
+  font-weight: 100 900;
+  font-display: block;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Space and surfaces */
+  --void: #04060a;
+  --hull: #0a0e15;
+  --hull-raised: #121823;
+  --line: rgba(190, 210, 240, 0.12);
+  --line-strong: rgba(190, 210, 240, 0.24);
+
+  /* Text */
+  --text: #e9edf4;
+  --text-soft: #a9b3c4;
+  --text-faint: #7f8a9d;
+
+  /* The black hole's disk: the one brand colour */
+  --disk: #ffb46a;
+  --disk-hot: #ffe6c4;
+
+  /* Status. Keep in step with space/palette.js */
+  --idle: #93a0b8;
+  --working: #6fd0ff;
+  --needs: #ff6a3d;
+  --done: #8fe6b8;
+  --error: #ff5277;
+
+  --font-read: 'Hanken Grotesk', 'Segoe UI', sans-serif;
+  --font-signal: 'Martian Mono', Consolas, monospace;
+
+  --titlebar: 40px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--void);
+  color: var(--text);
+  font: 400 15px/1.55 var(--font-read);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--disk);
+  outline-offset: 2px;
+}
