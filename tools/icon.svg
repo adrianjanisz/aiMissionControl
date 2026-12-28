@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="glow"><stop offset=".42" stop-color="#ffb46a" stop-opacity=".75"/><stop offset=".66" stop-color="#ff8a3a" stop-opacity=".22"/><stop offset="1" stop-color="#ff7a2a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2=".35"><stop offset="0" stop-color="#fff6e6"/><stop offset=".45" stop-color="#ffc27e"/><stop offset="1" stop-color="#e2702a"/></linearGradient>
+    <linearGradient id="disk" x1="0" x2="1"><stop offset="0" stop-color="#ffb46a" stop-opacity="0"/><stop offset=".12" stop-color="#ffe6c4"/><stop offset=".5" stop-color="#ffd09a"/><stop offset=".86" stop-color="#ee7d33"/><stop offset="1" stop-color="#e2702a" stop-opacity="0"/></linearGradient>
+  </defs>
+  <circle cx="128" cy="128" r="126" fill="url(#glow)"/>
+  <circle cx="128" cy="128" r="70" fill="#020306" stroke="url(#ring)" stroke-width="17"/>
+  <path d="M4 141 Q128 116 252 141 Q128 176 4 141Z" fill="url(#disk)" transform="rotate(-9 128 128)"/>
+</svg>

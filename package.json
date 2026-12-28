@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "demo": "electron . --demo",
+    "shortcut": "electron tools/shortcut.mjs",
     "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
