@@ -3,6 +3,7 @@ import { h, setText } from './dom.js';
 import { createForm } from './create.js';
 import { linkAddress } from './markdown.js';
 import { createModels } from './model.js';
+import { createMusic } from './music.js';
 import { createPanel } from './panel.js';
 import { createSignIn } from './signin.js';
 import { createTitlebar } from './titlebar.js';
@@ -132,10 +133,11 @@ export function createUI({ root, store, bridge }) {
   });
 
   const titlebar = createTitlebar({ store, onCreate: () => form.open() });
+  const music = createMusic({ bridge });
   const empty = h('p', { class: 'empty', hidden: true }, 'No agents yet. Choose New agent to start one.');
 
   root.classList.add('eh-ui');
-  root.append(titlebar.el, empty, signIn.el, panel.el, form.el, createLinkTip(root), createAnnouncer(store));
+  root.append(titlebar.el, music.el, empty, signIn.el, panel.el, form.el, createLinkTip(root), createAnnouncer(store));
 
   let loaded = false;
   store.subscribe((change) => {
@@ -170,7 +172,7 @@ export function createUI({ root, store, bridge }) {
     if (event.key === 'Escape') {
       // An open drop-down closes itself.
       if (root.querySelector('select:open')) return;
-      if (form.back() || panel.back()) event.preventDefault();
+      if (music.back() || form.back() || panel.back()) event.preventDefault();
       else if (store.selected !== null) {
         event.preventDefault();
         store.select(null);

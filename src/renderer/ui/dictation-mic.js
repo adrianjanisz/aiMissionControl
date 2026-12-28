@@ -7,6 +7,19 @@ const PROBLEMS = {
   NotReadableError: 'The microphone could not be opened. Another app may be using it. Close that app and try again.',
 };
 
+let open = 0;
+const listeners = new Set();
+
+/** Calls fn(true) when a microphone is about to listen and fn(false) when it has been let go of. */
+export function onMicrophone(fn) {
+  listeners.add(fn);
+}
+
+function count(by) {
+  open += by;
+  for (const fn of listeners) fn(open > 0);
+}
+
 /**
  * onSound(samples) gets 32 ms at a time, 16,000 samples a second. onLost() is called when the microphone is unplugged.
  * Fails with a sentence that can be shown.
@@ -14,11 +27,15 @@ const PROBLEMS = {
 export async function openMicrophone({ onSound, onLost }) {
   let stream = null;
   let context = null;
+  let held = true;
   function release() {
+    if (held) count(-1);
+    held = false;
     for (const track of stream?.getTracks() ?? []) track.stop();
     if (context && context.state !== 'closed') context.close();
   }
 
+  count(1);
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },

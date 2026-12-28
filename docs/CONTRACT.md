@@ -108,6 +108,9 @@ signIn(): Promise<void>              // opens Claude's own login page in the bro
 speech(): Promise<Speech>            // the speech-to-text model for dictation. It runs on this PC
 speechDownload(): Promise<void>      // starts the one-time download, or does nothing if it is there or on its way
 speechCancel(): Promise<void>
+music(): Promise<Music>
+pickSong(): Promise<Music | null>    // asks the user for a file and switches to it. null when they cancel
+useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
@@ -120,6 +123,12 @@ interface Speech {
   message: string;         // why it failed, or ''
 }
 // Once ready, the page reads the model from /speech/<file>. It never goes online itself.
+
+interface Music {
+  song: string;            // name of the user's own song, or ''
+  own: boolean;            // it plays instead of the app's music
+}
+// The page plays /music/theme.ogg or /music/song. Volume and mute stay in the page.
 
 type Auth = { state: 'checking' | 'in' | 'out' | 'signing-in'; message: string } // message: a problem to show, or ''
 ```

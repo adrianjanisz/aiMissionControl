@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { agentEnv } from '../src/main/claude.js';
 import { describeTool, nearPath, requestDetail, resultText } from '../src/main/describe.js';
-import { contentPolicy, resolveRequest } from '../src/main/files.js';
+import { byteRange, contentPolicy, resolveRequest } from '../src/main/files.js';
 import { folderName, makeFolder } from '../src/main/folders.js';
+import { Music } from '../src/main/music.js';
 import { Saves } from '../src/main/saves.js';
 
 const temp = () => mkdtempSync(path.join(tmpdir(), 'eh-test-'));
@@ -80,4 +81,36 @@ test('a damaged save is kept, not overwritten', () => {
   saves.saveAgents(() => []);
   saves.flush();
   assert.ok(readdirSync(dir).some((file) => file.startsWith('agents.json.damaged-')));
+});
+
+test('a player gets exactly the bytes it asks for', () => {
+  assert.deepEqual(byteRange('bytes=0-', 100), { start: 0, end: 99 });
+  assert.deepEqual(byteRange('bytes=10-19', 100), { start: 10, end: 19 });
+  assert.deepEqual(byteRange('bytes=90-500', 100), { start: 90, end: 99 });
+  for (const other of [null, '', 'bytes=100-', 'bytes=5-2', 'bytes=-5', 'bytes=0-1,4-5']) assert.equal(byteRange(other, 100), null, other);
+});
+
+test('the chosen song is remembered, and forgotten only while its file is gone', () => {
+  const dir = temp();
+  const file = path.join(dir, 'data', 'music.json');
+  const song = path.join(dir, 'My song.v2.mp3');
+  writeFileSync(song, 'x');
+  assert.deepEqual(new Music(file).current, { song: '', own: false });
+
+  new Music(file).choose(song);
+  const music = new Music(file);
+  assert.deepEqual(music.current, { song: 'My song.v2', own: true });
+  assert.equal(music.song, song);
+  music.use(false);
+  assert.deepEqual(new Music(file).current, { song: 'My song.v2', own: false });
+  music.use(true);
+
+  rmSync(song);
+  assert.deepEqual(music.current, { song: '', own: false });
+  assert.equal(music.song, '');
+  writeFileSync(song, 'x');
+  assert.deepEqual(music.current, { song: 'My song.v2', own: true });
+
+  writeFileSync(file, 'not json');
+  assert.deepEqual(new Music(file).current, { song: '', own: false });
 });

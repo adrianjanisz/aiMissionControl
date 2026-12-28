@@ -36,6 +36,19 @@ const ICONS = {
   down: [['path', { d: 'M8 3v10M4 9l4 4 4-4' }]],
   send: [['path', { d: 'M8 13V3M4 7l4-4 4 4' }]],
   stop: [['rect', { x: 4, y: 4, width: 8, height: 8, rx: 1, class: 'dot' }]],
+  sound: [
+    ['path', { d: 'M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z' }],
+    ['path', { d: 'M10.4 6a2.9 2.9 0 0 1 0 4M12.3 4a5.7 5.7 0 0 1 0 8' }],
+  ],
+  muted: [
+    ['path', { d: 'M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z' }],
+    ['path', { d: 'M10.6 6.2l3.6 3.6M14.2 6.2l-3.6 3.6' }],
+  ],
+  note: [
+    ['path', { d: 'M6.2 11.8V3.6l6.6-1.4v8' }],
+    ['circle', { cx: 4.5, cy: 11.8, r: 1.7 }],
+    ['circle', { cx: 11.1, cy: 10.2, r: 1.7 }],
+  ],
   tick: [['path', { d: 'M3.5 8.5l3 3 6-7' }]],
   box: [['rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 }]],
   boxed: [

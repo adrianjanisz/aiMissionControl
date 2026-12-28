@@ -272,6 +272,9 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
       speech = { ...speech, state: 'missing', progress: 0 };
       emit({ type: 'speech', speech });
     },
+    music: async () => ({ song: '', own: false }),
+    pickSong: async () => null,
+    useSong: async () => ({ song: '', own: false }),
     auth: async () => ({ ...auth }),
     async signIn() {
       auth = { state: 'signing-in', message: '' };

@@ -29,6 +29,7 @@ export function resolveRequest(pathname, speechDir = '') {
   } catch {
     return null;
   }
+  if (clean === 'music/theme.ogg') return path.join(ROOT, 'assets', 'music.ogg');
   let base = RENDERER;
   let rest = clean || 'index.html';
   if (clean.startsWith('vendor/')) {
@@ -45,6 +46,14 @@ export function resolveRequest(pathname, speechDir = '') {
   return file.startsWith(base + path.sep) ? file : null;
 }
 
+/** Which bytes a player asks for with "bytes=100-" or "bytes=100-199". null for anything else. */
+export function byteRange(header, size) {
+  const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(header ?? '') ?? [];
+  if (from === undefined) return null;
+  const range = { start: Number(from), end: to ? Math.min(Number(to), size - 1) : size - 1 };
+  return range.start <= range.end ? range : null;
+}
+
 // The import map has to be inline, so it is allowed by hash and every other inline script stays blocked.
 export function contentPolicy(html) {
   const hashes = [...html.matchAll(/<script type="importmap">([\s\S]*?)<\/script>/g)].map(
@@ -56,6 +65,7 @@ export function contentPolicy(html) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
+    "media-src 'self'",
     "connect-src 'self'",
     "worker-src 'self' blob:",
     "base-uri 'none'",

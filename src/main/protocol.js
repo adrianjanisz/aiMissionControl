@@ -3,7 +3,7 @@ import { net, protocol } from 'electron';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { contentPolicy, resolveRequest } from './files.js';
+import { byteRange, contentPolicy, resolveRequest } from './files.js';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -16,6 +16,13 @@ const TYPES = {
   '.jpg': 'image/jpeg',
   '.woff2': 'font/woff2',
   '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.opus': 'audio/ogg',
 };
 
 export const APP_URL = 'app://ui/index.html';
@@ -23,14 +30,16 @@ export const APP_URL = 'app://ui/index.html';
 /** Must run before the app is ready. */
 export function registerScheme() {
   protocol.registerSchemesAsPrivileged([
-    { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+    { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
   ]);
 }
 
-export function serveApp({ speechDir = '' } = {}) {
+/** song() gives the one file outside the app that the page may play: the song the user chose, or ''. */
+export function serveApp({ speechDir = '', song = () => '' } = {}) {
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
-    const file = url.host === 'ui' ? resolveRequest(url.pathname, speechDir) : null;
+    let file = null;
+    if (url.host === 'ui') file = url.pathname === '/music/song' ? song() : resolveRequest(url.pathname, speechDir);
     if (!file) return new Response('Not found', { status: 404 });
     try {
       const type = TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
@@ -50,8 +59,19 @@ export function serveApp({ speechDir = '' } = {}) {
         }
       }
       // Streamed, because the speech model is hundreds of megabytes.
-      headers['content-length'] = String((await stat(file)).size);
-      return new Response((await net.fetch(pathToFileURL(file).href)).body, { headers });
+      const { size } = await stat(file);
+      const address = pathToFileURL(file).href;
+      headers['accept-ranges'] = 'bytes';
+      const range = byteRange(request.headers.get('range'), size);
+      if (!range) {
+        headers['content-length'] = String(size);
+        return new Response((await net.fetch(address)).body, { headers });
+      }
+      // A song is read in pieces, and once more from the start each time it goes round.
+      const bytes = `${range.start}-${range.end}`;
+      headers['content-length'] = String(range.end - range.start + 1);
+      headers['content-range'] = `bytes ${bytes}/${size}`;
+      return new Response((await net.fetch(address, { headers: { range: `bytes=${bytes}` } })).body, { status: 206, headers });
     } catch {
       return new Response('Not found', { status: 404 });
     }

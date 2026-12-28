@@ -28,6 +28,14 @@ Press the microphone (or Ctrl+D in a message box), speak, and press it again. Es
 
 The first time it downloads a speech model once, about 410 MB (`whisper-small.en` from Hugging Face). After that it runs on your PC and your voice stays there. English only.
 
+## Music
+
+It loops in the background. Mute it or turn it down in the bottom left. It goes quiet while you dictate.
+
+The note button switches to a song from your PC (MP3, M4A, AAC, FLAC, WAV, OGG or Opus). The song stays where it is on disk.
+
+The built-in piece is written in code: change `tools/music-score.js` and run `npx electron tools/music.mjs`.
+
 There is no build step. Change a file, press F5 for the page (or reopen the app for `src/main`), and see it. F12 opens developer tools.
 
 `npm test` runs the engine tests. [docs/CONTRACT.md](docs/CONTRACT.md) explains how the parts fit together.

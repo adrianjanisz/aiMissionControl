@@ -7,6 +7,7 @@ import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
 import { folderSettings, makeFolder } from './folders.js';
+import { Music, SONG_TYPES } from './music.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { Saves } from './saves.js';
 import { Speech } from './speech.js';
@@ -20,6 +21,8 @@ else if (DEMO) app.setPath('userData', path.join(app.getPath('appData'), 'Event 
 
 app.setAppUserModelId(APP_ID);
 app.commandLine.appendSwitch('force_high_performance_gpu');
+// The keyboard's play button stays with your music player instead of the background music.
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
 registerScheme();
 
 let win = null;
@@ -27,6 +30,7 @@ let tray = null;
 let engine = null;
 let account = null;
 let speech = null;
+let music = null;
 let quitting = false;
 
 const icon = (name) => nativeImage.createFromPath(path.join(ROOT, 'assets', name));
@@ -103,6 +107,22 @@ const calls = {
   speech: () => speech.current,
   speechDownload: () => void speech.download(),
   speechCancel: () => speech.cancel(),
+  music: () => music.current,
+  async pickSong() {
+    const { filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Choose a song to play in the background',
+      defaultPath: music.song || app.getPath('music'),
+      filters: [{ name: 'Music', extensions: SONG_TYPES }],
+      properties: ['openFile'],
+    });
+    if (!filePaths[0]) return null;
+    music.choose(filePaths[0]);
+    return music.current;
+  },
+  useSong(own) {
+    music.use(own === true);
+    return music.current;
+  },
 };
 
 ipcMain.handle('call', async (event, method, args) => {
@@ -216,6 +236,9 @@ function createWindow() {
   });
   win.once('ready-to-show', () => win.show());
   win.on('focus', () => win.flashFrame(false));
+  // Closed to the tray, it works on in silence. Minimised, the music goes on.
+  win.on('hide', () => win.webContents.setAudioMuted(true));
+  win.on('show', () => win.webContents.setAudioMuted(false));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
 
@@ -278,7 +301,8 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
       allowed(contents, permission, [details.mediaType].filter(Boolean)),
     );
-    serveApp({ speechDir: speechDir() });
+    music = new Music(path.join(app.getPath('userData'), 'music.json'));
+    serveApp({ speechDir: speechDir(), song: () => music.song });
     if (!DEMO) startEngine();
     createWindow();
     createTray();

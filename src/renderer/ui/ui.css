@@ -1916,6 +1916,78 @@
   transform: translateX(-50%);
 }
 
+/* --- Music --- */
+
+.eh-ui .music {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgb(6 9 14 / 0.85);
+  pointer-events: auto;
+}
+
+.eh-ui .music-volume {
+  width: 116px;
+  height: 30px;
+  margin: 0 4px;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.eh-ui .music-volume::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--disk) var(--at, 0%), var(--line-strong) var(--at, 0%));
+}
+
+.eh-ui .music-volume::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--text);
+  appearance: none;
+}
+
+.eh-ui .music-volume:hover::-webkit-slider-thumb {
+  background: #fff;
+}
+
+.eh-ui .music-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: -1px;
+  width: 268px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--hull-raised);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  font-size: 14px;
+}
+
+.eh-ui .music-menu .model-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.eh-ui .music-song {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eh-ui .music-menu .problem {
+  padding: 6px 10px 8px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eh-ui *,
   .eh-ui *::before,
