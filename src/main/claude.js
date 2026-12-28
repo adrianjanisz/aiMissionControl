@@ -58,7 +58,7 @@ export class Account {
 
   /** Claude said the login is no longer good. */
   lost() {
-    if (!this.#login) this.#set('out', 'Your Claude sign-in has expired.');
+    if (!this.#login) this.#set('out', this.#state.state === 'in' ? 'Your Claude sign-in has expired.' : '');
   }
 
   /** Opens Claude's own login page. Pressing the button again starts over. */
