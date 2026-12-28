@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { claudeFiles, countFiles, isOwnFolder } from '../src/main/deleting.js';
 import { Engine } from '../src/main/engine.js';
-import { makeFolder } from '../src/main/folders.js';
+import { makeFolder, renameEmptyFolder } from '../src/main/folders.js';
 import { Saves } from '../src/main/saves.js';
 
 const tick = (ms = 5) => new Promise((done) => setTimeout(done, ms));
@@ -370,4 +370,60 @@ test("an untrusted folder's own settings are left out", async () => {
   await engine.create({ prompt: 'Two', cwd: 'c:\\Downloads\\repo' });
   assert.ok(engine.transcript(engine.list()[1].id).some((item) => item.text?.includes('works in this folder too')));
   engine.shutdown();
+});
+
+test('a chat opens empty and is named by its first real message', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
+  const parent = path.join(dir, 'Event Horizon');
+  const options = { dir, makeFolder: (name) => makeFolder(parent, name), renameFolder: renameEmptyFolder };
+  const { engine, runs, saves } = setup(options);
+  const find = (from, id) => from.list().find((agent) => agent.id === id);
+  const { id, cwd, status } = await engine.create({ name: ' ' });
+  assert.equal(cwd, path.join(parent, 'New agent'));
+  assert.equal(status, 'idle');
+  assert.equal(runs.length, 0);
+  assert.deepEqual(engine.transcript(id), []);
+
+  // Still waiting for a name after the app was closed in between.
+  saves.flush();
+  const later = setup(options);
+  later.engine.send(id, 'Please write a history essay about the flood');
+  assert.equal(find(later.engine, id).name, 'Write a history essay');
+  assert.equal(find(later.engine, id).cwd, path.join(parent, 'Write a history essay'));
+  assert.equal(later.runs[0].options.cwd, path.join(parent, 'Write a history essay'));
+  assert.deepEqual(readdirSync(parent), ['Write a history essay']);
+  later.engine.send(id, 'Now something else entirely');
+  assert.equal(find(later.engine, id).name, 'Write a history essay');
+});
+
+test('a folder keeps its name once it is in use, and a chosen name is never replaced', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
+  const { engine, runs } = setup({ dir, makeFolder: (name) => makeFolder(dir, name), renameFolder: renameEmptyFolder });
+  const find = (id) => engine.list().find((agent) => agent.id === id);
+
+  const greeted = await engine.create({});
+  engine.send(greeted.id, 'hey');
+  assert.equal(find(greeted.id).name, 'New agent');
+  runs[0].say(ok);
+  await tick();
+  engine.send(greeted.id, 'Plan a trip to Kraków');
+  assert.equal(find(greeted.id).name, 'Plan a trip to Kraków');
+  assert.equal(find(greeted.id).cwd, greeted.cwd);
+
+  const filled = await engine.create({});
+  writeFileSync(path.join(filled.cwd, 'notes.md'), 'x');
+  engine.send(filled.id, 'Sort my notes');
+  assert.equal(find(filled.id).cwd, filled.cwd);
+
+  const renamed = await engine.create({});
+  engine.rename(renamed.id, 'Mine');
+  engine.send(renamed.id, 'Do the laundry');
+  assert.equal(find(renamed.id).name, 'Mine');
+
+  const chosen = path.join(dir, 'my-project');
+  mkdirSync(chosen);
+  const own = await engine.create({ cwd: chosen });
+  engine.send(own.id, 'Fix the tests');
+  assert.equal(find(own.id).name, 'Fix the tests');
+  assert.equal(find(own.id).cwd, chosen);
 });

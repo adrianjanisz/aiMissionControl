@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { isInside } from './deleting.js';
 import { clip, describeTool, requestDetail, resultText } from './describe.js';
+import { nameFromPrompt } from './naming.js';
 
 export const MODES = ['default', 'acceptEdits', 'plan'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -48,6 +49,7 @@ export class Engine extends EventEmitter {
   #query;
   #saves;
   #makeFolder;
+  #renameFolder;
   #trustFolder;
   #disk;
   #options;
@@ -59,17 +61,19 @@ export class Engine extends EventEmitter {
    * query        the SDK's query(), or a stand-in for tests
    * saves        see saves.js
    * makeFolder   (name) => new folder path
+   * renameFolder (folder, name) => where the folder is now. Only called before Claude has worked in it
    * trustFolder  (cwd) => may this folder's own Claude settings be used?
    * disk         what deleting may do: { isOwn(folder), count(folder), claudeFiles(sessions, folderGone), trash(path) }
    * options      passed on to every query (env, executable)
    *
    * Emits 'event' with the events in docs/CONTRACT.md, and 'signed-out'.
    */
-  constructor({ query, saves, makeFolder, trustFolder = async () => true, disk = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
+  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
     this.#query = query;
     this.#saves = saves;
     this.#makeFolder = makeFolder;
+    this.#renameFolder = renameFolder;
     this.#trustFolder = trustFolder;
     this.#disk = disk;
     this.#options = options;
@@ -91,9 +95,11 @@ export class Engine extends EventEmitter {
     this.emit('event', { type: 'models' });
   }
 
+  /** Without a prompt the chat just opens. Without a name either, the first message will name it. */
   async create({ name = '', prompt = '', cwd = '', mode = 'default', model = '', effort = '' }) {
     const text = prompt.trim();
-    const title = clip(name.replace(/\s+/g, ' ').trim() || text.split('\n')[0].trim() || 'New agent', 60);
+    const known = clip(name.replace(/\s+/g, ' ').trim() || nameFromPrompt(text), 60);
+    const title = known || 'New agent';
     if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
     this.#checkEffort(this.#model(model), effort);
     if (cwd && [...this.#agents.values()].some((other) => other.leaving && isInside(cwd, other.cwd))) {
@@ -105,7 +111,7 @@ export class Engine extends EventEmitter {
 
     const now = Date.now();
     const agent = this.#blank({
-      id: randomUUID(), name: title, cwd: folder, made: !cwd, mode, model, effort, trusted,
+      id: randomUUID(), name: title, unnamed: !known, cwd: folder, made: !cwd, mode, model, effort, trusted,
       createdAt: now, updatedAt: now, turns: 0, sessionId: '', sessions: [],
     });
     agent.items = [];
@@ -123,11 +129,23 @@ export class Engine extends EventEmitter {
     const message = String(text).trim();
     if (!message) return;
     if (agent.leaving) throw new Error('This chat is being deleted.');
+    if (agent.unnamed) this.#nameAfter(agent, message);
     this.#put(agent, { id: randomUUID(), kind: 'user', text: message, at: Date.now() });
     clearTimeout(agent.idleTimer);
     agent.live ??= this.#start(agent);
     agent.live.input.push(message);
     if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
+  }
+
+  #nameAfter(agent, message) {
+    const title = nameFromPrompt(message);
+    if (!title) return; // just a greeting. The next message may say more
+    agent.name = title;
+    agent.unnamed = false;
+    const shared = [...this.#agents.values()].some((other) => other !== agent && isInside(other.cwd, agent.cwd));
+    // Claude finds a chat again by its folder, so the folder only changes before the first turn.
+    if (agent.made && !shared && !agent.live && !agent.sessionId) agent.cwd = this.#renameFolder(agent.cwd, title);
+    this.#changed(agent);
   }
 
   async interrupt(id) {
@@ -153,7 +171,7 @@ export class Engine extends EventEmitter {
   rename(id, name) {
     const agent = this.#get(id);
     const title = clip(String(name).replace(/\s+/g, ' ').trim(), 60);
-    if (title) agent.name = title;
+    if (title) Object.assign(agent, { name: title, unnamed: false });
     this.#changed(agent);
   }
 
@@ -293,6 +311,7 @@ export class Engine extends EventEmitter {
     const agent = this.#blank({
       id: saved.id,
       name: saved.name,
+      unnamed: saved.unnamed === true,
       cwd: saved.cwd,
       mode: MODES.includes(saved.mode) ? saved.mode : 'default',
       made: saved.made === true,
@@ -318,6 +337,7 @@ export class Engine extends EventEmitter {
     [...this.#agents.values()].map((agent) => ({
       id: agent.id,
       name: agent.name,
+      unnamed: agent.unnamed,
       cwd: agent.cwd,
       made: agent.made,
       mode: agent.mode,

@@ -83,7 +83,8 @@ type Item =
 ```ts
 list(): Promise<Agent[]>
 transcript(id): Promise<Item[]>
-create({ name, prompt, cwd?, mode?, model?, effort? }): Promise<Agent>  // no cwd: a folder is made in Documents/Event Horizon
+create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
+  // no cwd: a folder is made in Documents/Event Horizon. No name: the first message names the agent and its folder
 send(id, text): Promise<void>        // while working, the message is queued for the agent
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>

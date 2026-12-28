@@ -6,7 +6,7 @@ import { Account, agentEnv, CLAUDE, listModels } from './claude.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
-import { folderSettings, makeFolder } from './folders.js';
+import { folderSettings, makeFolder, renameEmptyFolder } from './folders.js';
 import { Music, SONG_TYPES } from './music.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { Saves } from './saves.js';
@@ -178,6 +178,7 @@ function startEngine() {
     query,
     saves: new Saves(path.join(app.getPath('userData'), 'agents')),
     makeFolder: (name) => makeFolder(parent, name),
+    renameFolder: renameEmptyFolder,
     trustFolder,
     disk: {
       isOwn: (folder) => isOwnFolder(parent, folder),
