@@ -15,7 +15,8 @@ const DAY = 86_400_000;
 function fakeChats() {
   const saved = new Map(); // id -> { chat, rows }
   const chats = {
-    reads: 0, renamed: [],
+    reads: 0, renamed: [], doing: {},
+    open: async () => new Map(Object.entries(chats.doing)),
     list: () => [...saved.values()].map(({ chat }) => ({ ...chat })),
     changedAt: async (id) => saved.get(id)?.chat.updatedAt ?? 0,
     read: async (id) => { chats.reads++; return structuredClone(saved.get(id).rows); },
@@ -176,4 +177,43 @@ test('chats made here are left alone, and an imported one is not copied to disk'
   await again.engine.watch('a');
   assert.deepEqual(again.texts('a'), ['Build the slip app', 'Built.']);
   again.engine.shutdown();
+});
+
+test('a chat the Claude app is working on is locked here until it is done', async () => {
+  const { engine, chats, runs, events, texts } = setup();
+  const now = () => { const { status, activity, elsewhere } = engine.list()[0]; return [status, activity, elsewhere]; };
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  await engine.watch('a');
+  chats.doing.a = 'idle'; // open there, but quiet
+  engine.syncOpen(await chats.open());
+  assert.deepEqual(now(), ['idle', '', '']);
+
+  chats.doing.a = 'busy'; // not noticed yet when the message is sent
+  await assert.rejects(engine.send('a', 'Me too'), /still working on this chat in the Claude app/);
+  await assert.rejects(engine.remove('a'), /Stop it there first/);
+  assert.deepEqual(now(), ['working', 'Working in the Claude app', 'busy']);
+  assert.equal(runs.length, 0);
+  assert.equal(engine.isBusy(), false); // closing the window has nothing to wait for
+
+  // Its steps can be followed from here.
+  chats.write('a', 'assistant', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { description: 'Run the tests', command: 'npm test' } }]);
+  await engine.syncChats(chats.list());
+  const step = () => engine.transcript('a').at(-1);
+  assert.deepEqual([step().title, step().status], ['Run the tests', 'running']);
+  chats.doing.a = 'waiting';
+  engine.syncOpen(await chats.open());
+  assert.deepEqual(now(), ['needs', 'Waiting for you in the Claude app', 'waiting']);
+
+  await tick(10);
+  chats.write('a', 'user', [{ type: 'tool_result', tool_use_id: 't1', content: 'passed' }]);
+  delete chats.doing.a;
+  await engine.syncChats(chats.list());
+  engine.syncOpen(await chats.open());
+  assert.deepEqual(now(), ['idle', '', '']);
+  assert.deepEqual([step().status, step().output], ['ok', 'passed']);
+  events.length = 0;
+  await engine.send('a', 'Now me');
+  assert.equal(texts('a').at(-1), 'Now me');
+  engine.shutdown();
 });

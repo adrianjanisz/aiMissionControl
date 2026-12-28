@@ -210,10 +210,10 @@ function startEngine() {
   engine.on('event', (event) => {
     tell(event);
     if (event.type !== 'agent') return;
-    const { id, name, status, activity } = event.agent;
+    const { id, name, status, activity, elsewhere } = event.agent;
     const before = last.get(id);
     last.set(id, status);
-    if (status === before || win?.isFocused()) return;
+    if (status === before || elsewhere || win?.isFocused()) return; // the Claude app speaks for itself
     if (status === 'needs') callOver(id, `${name} needs you`, activity);
     if (status === 'done') callOver(id, `${name} finished`, 'Open it to see the result.');
     if (status === 'error') callOver(id, `${name} stopped`, 'Something went wrong.');
@@ -221,7 +221,7 @@ function startEngine() {
   engine.on('signed-out', () => account.lost());
   following = chats.follow({
     onChats: async () => engine.syncChats(await chats.list()),
-    onOpen: async () => {},
+    onOpen: async () => engine.syncOpen(await chats.open()),
   });
   account.check();
 }

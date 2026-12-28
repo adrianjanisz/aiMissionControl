@@ -25,6 +25,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
   const drafts = new Map(); // agent id -> text
   const problems = new Map(); // agent id -> text
   let id = null;
+  let locked = false; // the Claude app is working on this chat
   let typedAt = 0;
 
   function draw() {
@@ -32,7 +33,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     error.hidden = problem === '';
     error.textContent = problem;
     // Not while speaking: the message would go without what is being said.
-    send.disabled = dictation.active || input.value.trim() === '';
+    send.disabled = locked || dictation.active || input.value.trim() === '';
   }
 
   function setDraft(agentId, text) {
@@ -43,7 +44,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
 
   async function submit() {
     const text = input.value.trim();
-    if (!text || id === null || dictation.active) return;
+    if (!text || id === null || locked || dictation.active) return;
     const to = id;
     if (blocked()) {
       problems.set(to, 'Sign in to Claude first. Your message stays here.');
@@ -111,11 +112,14 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
       input.value = drafts.get(agentId) ?? '';
       draw();
     },
-    setStatus(status) {
+    /** elsewhere: the Claude app is busy with this chat, so nothing can be sent or stopped from here. */
+    setStatus(status, elsewhere) {
       const running = status === 'working' || status === 'needs';
-      stop.hidden = !running;
-      hint.textContent = running ? 'Will be read next' : '';
-      input.placeholder = running ? 'Add something' : 'Write a message';
+      locked = running && Boolean(elsewhere);
+      stop.hidden = !running || locked;
+      hint.textContent = locked ? 'In use in the Claude app' : running ? 'Will be read next' : '';
+      input.placeholder = locked ? 'You can send this when Claude is done there' : running ? 'Add something' : 'Write a message';
+      draw();
     },
   };
 }

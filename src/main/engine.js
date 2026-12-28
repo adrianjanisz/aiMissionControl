@@ -18,6 +18,11 @@ const IDLE_CLOSE = 5 * 60_000; // a quiet agent's process is closed after this, 
 const STOP_PATIENCE = 8_000; // how long Stop waits before closing the process
 const HELPER_LINGER = 4_000; // how long a finished helper stays on the map
 
+const ELSEWHERE = {
+  busy: ['working', 'Working in the Claude app'],
+  waiting: ['needs', 'Waiting for you in the Claude app'],
+};
+
 const SIGNED_OUT = ['authentication_failed', 'oauth_org_not_allowed'];
 
 const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -171,6 +176,9 @@ export class Engine extends EventEmitter {
       agent.trusted = await this.#trustFolder(agent.cwd);
       this.#saves.saveAgents(this.#saved);
     }
+    // Two programs writing at once would lose messages, so this asks again right before.
+    this.syncOpen(await this.#chats.open());
+    if (agent.elsewhere) throw new Error('Claude is still working on this chat in the Claude app. Send it when that is done.');
     agent.changedAt = await this.#chats.changedAt(agent.sessionId, agent.cwd);
     await this.#catchUp(agent);
   }
@@ -272,6 +280,8 @@ export class Engine extends EventEmitter {
 
   async #leave(agent, withFolder) {
     const { made, shared } = await this.removal(agent.id);
+    if (agent.shared) this.syncOpen(await this.#chats.open());
+    if (agent.elsewhere) throw new Error('Claude is still working on it in the Claude app. Stop it there first.');
     if (withFolder && (!made || shared)) throw new Error('That folder has to stay. Nothing was deleted.');
     const wasLive = agent.live !== null;
     this.#close(agent);
@@ -337,6 +347,22 @@ export class Engine extends EventEmitter {
     return watched ? this.watch(watched.id) : Promise.resolve();
   }
 
+  /** `open` says what other Claude windows are doing: chat id -> 'busy', 'waiting' or 'idle'. */
+  syncOpen(open) {
+    for (const agent of this.#agents.values()) {
+      const doing = agent.shared ? open.get(agent.sessionId) : '';
+      // An idle one can be used here: the Claude app reads a chat again when it has changed.
+      const elsewhere = doing === 'busy' || doing === 'waiting' ? doing : '';
+      if (elsewhere === agent.elsewhere) continue;
+      agent.elsewhere = elsewhere;
+      this.#changed(agent, agent.updatedAt);
+      if (elsewhere || (agent.imported && !agent.loaded)) continue;
+      this.#catchUp(agent)
+        .catch(() => {}) // the next look at the chats tries again
+        .then(() => agent.elsewhere || agent.state === 'working' || this.#endTools(agent));
+    }
+  }
+
   #import(chat) {
     const name = clip(chat.title.replace(/\s+/g, ' ').trim(), 60) || 'Claude chat';
     const agent = this.#blank({
@@ -381,7 +407,7 @@ export class Engine extends EventEmitter {
     agent.readAt = from;
     const news = whole ? rows : rowsAfter(rows, agent.syncedAt);
     if (!news.length && !whole) return;
-    const options = { cwd: agent.cwd, whole };
+    const options = { cwd: agent.cwd, whole, running: agent.elsewhere !== '' };
     if (whole) {
       agent.items = [...itemsFromRows(news, options), ...this.#items(agent)];
       agent.loaded = true;
@@ -425,6 +451,7 @@ export class Engine extends EventEmitter {
     return {
       imported: false, // it came from another Claude window
       shared: false, // other Claude windows can have it open
+      elsewhere: '', // what one of them is doing with it: '' | busy | waiting
       archived: false,
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
@@ -503,12 +530,15 @@ export class Engine extends EventEmitter {
 
   #view(agent) {
     const pending = agent.pendings.values().next().value?.view ?? null;
+    const elsewhere = agent.state === 'working' ? '' : agent.elsewhere;
+    const [status, activity] = pending ? ['needs', pending.activity] : (ELSEWHERE[elsewhere] ?? [agent.state, agent.activity]);
     return {
       id: agent.id,
       name: agent.name,
       cwd: agent.cwd,
-      status: pending ? 'needs' : agent.state,
-      activity: pending ? pending.activity : agent.activity,
+      status,
+      activity,
+      elsewhere,
       mode: agent.mode,
       model: agent.model,
       effort: agent.effort,

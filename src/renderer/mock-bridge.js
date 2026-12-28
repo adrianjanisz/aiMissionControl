@@ -72,6 +72,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
       cwd: `C:\\Users\\you\\Documents\\AI Mission Control\\${name}`,
       status,
       activity: '',
+      elsewhere: '',
       mode: 'default',
       model: '',
       effort: '',
@@ -129,7 +130,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
     ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
     ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [{ id: 'h3', name: 'Check accents', status: 'working' }] }],
-    ['Trip to Kraków', 'idle'],
+    ['Trip to Kraków', 'working', { activity: 'Working in the Claude app', elsewhere: 'busy' }],
     ['Resume rewrite', 'done', { activity: 'Finished' }],
     ['Physics problem set about rotating reference frames', 'working', { activity: 'Reading chapter-11.pdf' }],
     ['Guitar tab cleanup', 'idle'],
@@ -187,7 +188,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
   if (live) {
     let n = 0;
     setInterval(() => {
-      const working = [...agents.values()].filter((agent) => agent.status === 'working' && !runs.has(agent.id));
+      const working = [...agents.values()].filter((agent) => agent.status === 'working' && !agent.elsewhere && !runs.has(agent.id));
       const agent = working[n % Math.max(1, working.length)];
       if (agent) patch(agent.id, { activity: STEPS[n % STEPS.length][1] });
       n++;
