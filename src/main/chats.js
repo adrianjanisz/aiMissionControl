@@ -14,34 +14,50 @@ export class ClaudeChats {
   #claude;
   #env;
   #home;
+  #app;
   #folders = new Map(); // chat id -> its folder, for the ones the SDK does not know it of
 
   /**
    * sdk     listSessions, getSessionInfo, getSessionMessages and renameSession
    * claude  the Claude Code program, and env what it runs with
    * home    Claude Code's own folder, usually ~/.claude
+   * app     what the Claude app says about its chats, see claude-app.js
    */
-  constructor({ sdk, claude, env, home }) {
+  constructor({ sdk, claude, env, home, app }) {
     this.#sdk = sdk;
     this.#claude = claude;
     this.#env = env;
     this.#home = home;
+    this.#app = app;
   }
 
-  /** `chats` are the ones a person started. `known` is every chat there is, also those started by programs. */
+  /**
+   * Every chat there is. byPerson: not started by a program. listed: the Claude app shows it, or null when that is
+   * not known. before: ids of older copies of the same chat, which are left out.
+   */
   async list() {
-    const [all, own] = await Promise.all([this.#sdk.listSessions(), this.#sdk.listSessions({ includeProgrammatic: false })]);
+    const [all, own, inApp] = await Promise.all([
+      this.#sdk.listSessions(),
+      this.#sdk.listSessions({ includeProgrammatic: false }),
+      this.#app?.chats() ?? null,
+    ]);
     const byPerson = new Set(own.map((entry) => entry.sessionId));
+    const replaced = new Set([...(inApp?.values() ?? [])].flatMap((chat) => chat.before).filter((id) => !inApp.has(id)));
     const chats = await Promise.all(
-      all.map(async (entry) => ({
-        id: entry.sessionId,
-        title: entry.customTitle ?? entry.summary ?? '',
-        cwd: entry.cwd ?? (await this.#folderOf(entry.sessionId)),
-        createdAt: entry.createdAt ?? entry.lastModified,
-        updatedAt: entry.lastModified,
-        archived: entry.archived === true,
-        byPerson: byPerson.has(entry.sessionId),
-      })),
+      all.filter((entry) => !replaced.has(entry.sessionId)).map(async (entry) => {
+        const there = inApp?.get(entry.sessionId);
+        return {
+          id: entry.sessionId,
+          title: entry.customTitle || there?.title || entry.summary || '',
+          cwd: entry.cwd ?? (await this.#folderOf(entry.sessionId)),
+          createdAt: entry.createdAt ?? entry.lastModified,
+          updatedAt: entry.lastModified,
+          archived: entry.archived === true || there?.archived === true,
+          byPerson: byPerson.has(entry.sessionId),
+          listed: inApp && there !== undefined,
+          before: there?.before ?? [],
+        };
+      }),
     );
     return chats.filter((chat) => chat.cwd);
   }

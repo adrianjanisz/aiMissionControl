@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell,
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ClaudeChats } from './chats.js';
+import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, listModels } from './claude.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
@@ -191,6 +192,7 @@ function startEngine() {
     claude: CLAUDE,
     env: agentEnv(),
     home: claudeHome(),
+    app: new ClaudeApp(),
   });
   // Agents from before the new name keep their folders where they are, because Claude finds a chat by its folder.
   const [parent, oldParent] = [NAME, OLD_NAME].map((name) => path.join(app.getPath('documents'), name));

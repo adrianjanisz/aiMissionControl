@@ -352,6 +352,12 @@ export class Engine extends EventEmitter {
     const owners = new Map();
     for (const agent of this.#agents.values()) for (const id of agent.sessions) owners.set(id, agent);
     const saved = new Set(chats.map((chat) => chat.id));
+    for (const chat of chats) {
+      const agent = owners.has(chat.id) ? null : owners.get(chat.before.find((id) => owners.has(id)));
+      if (!agent) continue;
+      owners.set(chat.id, agent);
+      if (agent.state !== 'working' && !agent.claiming) this.#moveOn(agent, chat);
+    }
 
     for (const agent of [...this.#agents.values()]) {
       if (!agent.imported || agent.live || agent.leaving || agent.claiming || agent.sessions.some((id) => saved.has(id))) continue;
@@ -407,22 +413,36 @@ export class Engine extends EventEmitter {
     const agent = this.#blank({
       id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default', model: '', effort: '',
       trusted: null, // asked when it is first used here
-      createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [chat.id],
-      imported: true, shared: true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
+      createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [...chat.before, chat.id],
+      imported: true, shared: true, listed: chat.listed === true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
     });
     this.#agents.set(agent.id, agent);
     this.#changed(agent, chat.updatedAt);
   }
 
+  /** Going back to an earlier message in the Claude app starts a new file. It is still the same chat. */
+  #moveOn(agent, chat) {
+    this.#close(agent);
+    Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0 });
+    if (agent.imported) Object.assign(agent, { items: [], loaded: false });
+    this.#changed(agent, chat.updatedAt);
+    this.emit('event', { type: 'history', id: agent.id });
+  }
+
   #follow(agent, chat) {
     agent.changedAt = Math.max(agent.changedAt, chat.updatedAt);
+    // Older copies belong to it, so they go too when it is deleted.
+    agent.sessions = [...new Set([...chat.before, ...agent.sessions])];
     if (!agent.shared) {
       agent.title = chat.title; // only a guess, so the name given here stays
       return;
     }
-    if (agent.imported && chat.archived !== agent.archived) {
-      agent.archived = chat.archived;
-      if (chat.archived) this.emit('event', { type: 'removed', id: agent.id });
+    const archived = chat.archived || (agent.listed && chat.listed === false);
+    if (chat.listed) agent.listed = true;
+    if (archived !== agent.archived && agent.state !== 'working') {
+      agent.archived = archived;
+      if (agent.hidden) this.emit('event', { type: 'hidden' });
+      else if (archived) this.emit('event', { type: 'removed', id: agent.id });
       this.#changed(agent, chat.updatedAt);
     }
     if (!chat.title || chat.title === agent.title || chat.title === agent.oldTitle) return;
@@ -496,6 +516,7 @@ export class Engine extends EventEmitter {
       elsewhere: '', // what one of them is doing with it: '' | busy | waiting
       archived: false,
       hidden: false, // the user took it off the map
+      listed: false, // the Claude app has shown it, so when it no longer does, it was deleted there
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
@@ -533,7 +554,9 @@ export class Engine extends EventEmitter {
       sessions: saved.sessions ?? [saved.sessionId].filter(Boolean),
       imported: saved.imported === true,
       shared: saved.shared === true,
+      archived: saved.archived === true,
       hidden: saved.hidden === true,
+      listed: saved.listed === true,
       title: saved.title ?? '',
       oldTitle: saved.oldTitle ?? '',
       // Everything up to then is already in the transcript. An imported one has none until it is read.
@@ -566,7 +589,9 @@ export class Engine extends EventEmitter {
       sessions: agent.sessions,
       imported: agent.imported,
       shared: agent.shared,
+      archived: agent.archived,
       hidden: agent.hidden,
+      listed: agent.listed,
       title: agent.title,
       oldTitle: agent.oldTitle,
       syncedAt: agent.syncedAt,

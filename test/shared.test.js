@@ -30,7 +30,7 @@ function fakeChats() {
       entry.chat.updatedAt = time;
     },
     add(id, title, extra = {}) {
-      saved.set(id, { chat: { id, title, cwd: folder, createdAt: 1, updatedAt: 1, archived: false, byPerson: true, ...extra }, rows: [] });
+      saved.set(id, { chat: { id, title, cwd: folder, createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
       chats.write(id, 'user', 'Build the slip app', Date.now() - DAY);
       chats.write(id, 'assistant', [{ type: 'text', text: 'Built.' }], Date.now() - DAY + 1000);
     },
@@ -286,4 +286,77 @@ test('deleting a chat that is only hidden elsewhere updates the list of hidden o
   assert.deepEqual(events, [{ type: 'hidden' }]);
   assert.deepEqual(engine.hidden(), []);
   engine.shutdown();
+});
+
+test('what happened in the Claude app while this one was closed is there when it opens', async () => {
+  const chats = fakeChats();
+  const first = setup({ chats });
+  for (const id of ['a', 'b', 'c', 'd']) chats.add(id, `Chat ${id}`, { listed: true });
+  await first.engine.syncChats(chats.list());
+  await first.engine.watch('a');
+  first.engine.hide('b');
+  first.engine.shutdown();
+
+  chats.write('a', 'user', 'Said in the Claude app');
+  chats.change('a', { title: 'New name' });
+  chats.write('b', 'user', 'Said in a hidden chat');
+  chats.change('c', { archived: true });
+  chats.change('d', { listed: false }); // deleted there, which leaves the file
+  chats.add('e', 'Made there', { listed: true });
+  const again = setup({ chats, dir: first.dir });
+  await again.engine.syncChats(chats.list());
+  assert.deepEqual(again.names().sort(), ['Made there', 'New name']);
+  assert.deepEqual(again.engine.hidden().map((chat) => chat.id), ['b']);
+  await again.engine.watch('a');
+  assert.equal(again.texts('a').at(-1), 'Said in the Claude app');
+  again.engine.shutdown();
+
+  // Brought back there, and nothing comes back by itself.
+  chats.change('c', { archived: false });
+  const third = setup({ chats, dir: first.dir });
+  assert.deepEqual(third.names().sort(), ['Made there', 'New name']);
+  await third.engine.syncChats(chats.list());
+  assert.deepEqual(third.names().sort(), ['Chat c', 'Made there', 'New name']);
+  third.engine.shutdown();
+});
+
+test('not knowing what the Claude app lists never takes a chat away', async () => {
+  const { engine, chats, names } = setup();
+  chats.add('a', 'Slip app', { listed: true });
+  chats.add('b', 'From a terminal', { listed: false });
+  await engine.syncChats(chats.list());
+  chats.change('a', { listed: null });
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['Slip app', 'From a terminal']);
+  engine.shutdown();
+});
+
+test('going back to an earlier message in the Claude app keeps the planet and shows the new chat', async () => {
+  const { engine, chats, names, texts, events } = setup();
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  await engine.watch('a');
+  engine.rename('a', 'My slips');
+  chats.lose('a'); // the list leaves out older copies
+  chats.add('b', 'My slips', { before: ['a'] });
+  chats.write('b', 'user', 'Another way');
+  events.length = 0;
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['My slips']);
+  assert.equal(events.some((event) => event.type === 'removed'), false);
+  assert.deepEqual(events.filter((event) => event.type === 'history'), [{ type: 'history', id: 'a' }]);
+  assert.deepEqual(texts('a'), ['Build the slip app', 'Built.', 'Another way']);
+  engine.shutdown();
+
+  // The older copy had a planet of its own before this app knew.
+  const both = fakeChats();
+  both.add('a', 'Slip app');
+  both.add('b', 'Slip app');
+  const other = setup({ chats: both });
+  await other.engine.syncChats(both.list());
+  both.lose('a');
+  both.change('b', { before: ['a'] });
+  await other.engine.syncChats(both.list());
+  assert.deepEqual(other.engine.list().map((agent) => agent.id), ['b']);
+  other.engine.shutdown();
 });

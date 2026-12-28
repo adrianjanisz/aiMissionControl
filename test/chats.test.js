@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ClaudeChats, paced, plain } from '../src/main/chats.js';
+import { ClaudeApp, appData } from '../src/main/claude-app.js';
 import { itemsFromRows, lastTime, rowsAfter } from '../src/main/history.js';
 
 const at = (second) => new Date(Date.UTC(2026, 0, 1, 12, 0, second)).toISOString();
@@ -74,8 +75,8 @@ test('chats are listed with their folder, also when the SDK does not know it', a
   const sdk = { listSessions: async (options) => (options?.includeProgrammatic === false ? all.slice(0, 1) : all) };
   const chats = new ClaudeChats({ sdk, home });
   assert.deepEqual(await chats.list(), [
-    { id: 'a', title: 'Real title', cwd: 'C:\\one', createdAt: 5, updatedAt: 9, archived: false, byPerson: true },
-    { id: 'b', title: 'Guess', cwd: 'C:\\my "app"', createdAt: 8, updatedAt: 8, archived: false, byPerson: false },
+    { id: 'a', title: 'Real title', cwd: 'C:\\one', createdAt: 5, updatedAt: 9, archived: false, byPerson: true, listed: null, before: [] },
+    { id: 'b', title: 'Guess', cwd: 'C:\\my "app"', createdAt: 8, updatedAt: 8, archived: false, byPerson: false, listed: null, before: [] },
   ]);
 });
 
@@ -93,4 +94,30 @@ test('a busy folder causes one look at a time, and never misses the last change'
   assert.equal(looks, 1);
   await new Promise((done) => setTimeout(done, 120));
   assert.equal(looks, 2);
+});
+
+test('the Claude app says which chats it lists, which are archived and which are older copies', async () => {
+  const data = mkdtempSync(path.join(tmpdir(), 'eh-app-'));
+  const place = path.join(data, 'Claude-Data', 'claude_x');
+  const folder = path.join(place, 'claude-code-sessions', 'account', 'org');
+  mkdirSync(folder, { recursive: true });
+  const put = (name, entry) => writeFileSync(path.join(folder, name), typeof entry === 'string' ? entry : JSON.stringify(entry));
+  const app = new ClaudeApp(() => appData({ LOCALAPPDATA: data, APPDATA: path.join(data, 'none') }));
+  assert.equal(await app.chats(), null); // nothing there: not known
+  put('local_1.json', { cliSessionId: 'b', title: 'Slip app', priorCliSessionIds: ['a'] });
+  put('local_2.json', { cliSessionId: 'c', title: 'Old', isArchived: true });
+  put('local_3.json', { title: 'Nothing said yet' });
+  put('scheduled-tasks.json', '{');
+  const all = ['a', 'b', 'c', 'd'].map((id) => ({ sessionId: id, summary: `First words of ${id}`, cwd: 'C:\\one', createdAt: 1, lastModified: 2 }));
+  const chats = new ClaudeChats({ sdk: { listSessions: async () => all }, home: data, app });
+  const brief = async () => (await chats.list()).map((chat) => [chat.id, chat.title, chat.listed, chat.archived, chat.before]);
+  assert.deepEqual(await brief(), [
+    ['b', 'Slip app', true, false, ['a']],
+    ['c', 'Old', true, true, []],
+    ['d', 'First words of d', false, false, []],
+  ]);
+  put('local_1.json', '{"half":'); // being written right now
+  assert.equal(await app.chats(), null);
+  put('local_1.json', { cliSessionId: 'b', title: 'Renamed', priorCliSessionIds: ['a'] });
+  assert.equal((await brief())[0][1], 'Renamed');
 });

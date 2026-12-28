@@ -48,6 +48,9 @@ export function createStore(bridge) {
       const item = { ...entry.items[at], text: entry.items[at].text + event.text };
       entry.items[at] = item;
       emit({ type: 'delta', id: event.id, item, text: event.text });
+    } else if (event.type === 'history') {
+      transcripts.delete(event.id);
+      if (selected === event.id) api.loadTranscript(event.id).catch(() => {}); // opening it again tries once more
     } else if (event.type === 'auth') {
       auth = event.auth;
       emit({ type: 'auth', id: null });
