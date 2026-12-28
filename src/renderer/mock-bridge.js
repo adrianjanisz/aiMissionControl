@@ -73,6 +73,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
       status,
       activity: '',
       elsewhere: '',
+      canOpen: true,
       mode: 'default',
       model: '',
       effort: '',
@@ -125,12 +126,12 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
     ['History essay', 'needs', { activity: 'Has a question', pending: question(), pendingCount: 1 }],
     ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [{ id: 'h1', name: 'Check links', status: 'working' }, { id: 'h2', name: 'Find photos', status: 'working' }] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
-    ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'Running tests' }],
+    ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'In the Claude app', elsewhere: 'busy' }],
     ['Summer budget', 'idle'],
     ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
     ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [{ id: 'h3', name: 'Check accents', status: 'working' }] }],
-    ['Trip to Kraków', 'working', { activity: 'Working in the Claude app', elsewhere: 'busy' }],
+    ['Trip to Kraków', 'idle'],
     ['Resume rewrite', 'done', { activity: 'Finished' }],
     ['Physics problem set about rotating reference frames', 'working', { activity: 'Reading chapter-11.pdf' }],
     ['Guitar tab cleanup', 'idle'],
@@ -203,7 +204,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
     },
     watch: async () => {},
     async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = '' }) {
-      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0 });
+      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0, canOpen: false });
       if (cwd) agents.get(id).cwd = cwd;
       items.set(id, []);
       emit({ type: 'agent', agent: agents.get(id) });
@@ -241,7 +242,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
       // Every third fake agent works in a folder "the user chose".
       const n = [...agents.keys()].indexOf(id);
       const made = n % 3 !== 2;
-      return { folder: made ? agents.get(id).cwd : 'C:\\Users\\you\\Desktop\\chem-lab', made, shared: n === 3, files: n === 4 ? 0 : 3 + n * 4 };
+      return { folder: made ? agents.get(id).cwd : 'C:\\Users\\you\\Desktop\\chem-lab', made, shared: n === 3, claude: !made, files: n === 4 ? 0 : 3 + n * 4 };
     },
     async markSeen(id) {
       if (agents.get(id)?.status === 'done') patch(id, { status: 'idle', activity: '' });
@@ -255,6 +256,10 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
     },
     pickFolder: async () => 'C:\\Users\\you\\Documents\\Homework',
     openFolder: async () => {},
+    async openInClaude() {
+      await wait(1200);
+      throw new Error('This is the demo, so there is no Claude app to open.');
+    },
     openLink: async () => {},
     speech: async () => ({ ...speech }),
     async speechDownload() {

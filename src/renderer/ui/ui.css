@@ -483,26 +483,36 @@
   color: var(--error);
 }
 
-.eh-ui .head-folder {
+.eh-ui .head-links {
+  display: flex;
+  gap: 4px;
+  max-width: calc(100% - 3px);
+  margin: 6px 0 -4px -7px;
+}
+
+.eh-ui .head-link {
   display: flex;
   align-items: center;
   gap: 7px;
-  max-width: calc(100% - 3px);
+  min-width: 0;
   height: 28px;
-  margin: 6px 0 -4px -7px;
   padding: 0 8px 0 7px;
   border-radius: 5px;
   color: var(--text-soft);
   font: var(--mono);
 }
 
-.eh-ui .head-folder span {
+.eh-ui .head-link.fixed {
+  flex: none;
+}
+
+.eh-ui .head-link span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.eh-ui .head-folder:hover {
+.eh-ui .head-link:hover {
   background: var(--hover);
   color: var(--text);
 }

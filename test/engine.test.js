@@ -225,7 +225,7 @@ test('deleting a chat takes the folder the app made, Claude\'s memory and the tr
   await tick();
   const project = remember('essay', SESSION);
   const waiting = runs[0].ask('Bash', { command: 'x' });
-  assert.deepEqual(await engine.removal(id), { folder: cwd, made: true, shared: false, files: 1 });
+  assert.deepEqual(await engine.removal(id), { folder: cwd, made: true, shared: false, claude: false, files: 1 });
   const going = engine.remove(id, { folder: true });
   await assert.rejects(engine.send(id, 'hi'), /being deleted/);
   await going;

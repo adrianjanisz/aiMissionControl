@@ -25,7 +25,9 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const activity = h('span', { class: 'head-activity' });
   const status = h('p', { class: 'head-status' }, statusIcon, statusWord, activity);
   const folderName = h('span');
-  const folder = button({ class: 'head-folder' }, icon('folder'), folderName);
+  const folder = button({ class: 'head-link' }, icon('folder'), folderName);
+  const claudeWord = h('span');
+  const claude = button({ class: 'head-link fixed' }, icon('out'), claudeWord);
   const more = button({ class: 'icon-btn', 'aria-label': 'More', title: 'More', 'aria-expanded': 'false' }, icon('more'));
   const close = button({ class: 'icon-btn', 'aria-label': 'Back to the map', title: 'Back to the map (Esc)' }, icon('close'));
   const problem = h('p', { class: 'problem', role: 'alert', hidden: true });
@@ -35,7 +37,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     { class: 'head' },
     h('div', { class: 'head-top' }, h('h2', null, name), nameInput, more, close),
     status,
-    folder,
+    h('div', { class: 'head-links' }, folder, claude),
     problem,
     menu,
   );
@@ -81,6 +83,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const requests = new Map(); // pending id -> { agentId, view }, so half-filled answers survive a switch
   const marking = new Set();
   const deletions = new Map(); // agent id -> the view of a deletion that is running
+  const opening = new Set(); // agents on their way to the Claude app
   const missed = new Map(); // agent id -> why a deletion failed while another agent was on screen
 
   let deletion = null; // the view in the menu, while it asks
@@ -242,6 +245,15 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
 
   close.addEventListener('click', () => store.select(null));
   folder.addEventListener('click', () => attempt('Could not open the folder', (id) => bridge.openFolder(id)));
+  claude.addEventListener('click', async () => {
+    const id = current;
+    if (opening.has(id)) return;
+    opening.add(id);
+    drawHeader();
+    await attempt('Could not open it in Claude', () => bridge.openInClaude(id));
+    opening.delete(id);
+    if (id === current) drawHeader();
+  });
   mode.addEventListener('change', async () => {
     const ok = await attempt('Could not change permissions', (id) => bridge.setMode(id, mode.value), complainBelow);
     if (!ok) drawHeader();
@@ -260,6 +272,10 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     activity.title = it.activity;
     setText(folderName, baseName(it.cwd));
     folder.title = `Open ${it.cwd}`;
+    claude.hidden = !it.canOpen; // there is no chat before the first message
+    claude.title = 'Go on with this chat in the Claude app';
+    claude.setAttribute('aria-busy', String(opening.has(it.id)));
+    setText(claudeWord, opening.has(it.id) ? 'Opening…' : 'Open in Claude');
     if (mode.value !== it.mode) mode.value = it.mode;
     picker.set({ model: it.model ?? '', effort: it.effort ?? '', busy: isRunning(it) });
     deletion?.setBusy(isRunning(it));

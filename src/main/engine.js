@@ -19,8 +19,8 @@ const STOP_PATIENCE = 8_000; // how long Stop waits before closing the process
 const HELPER_LINGER = 4_000; // how long a finished helper stays on the map
 
 const ELSEWHERE = {
-  busy: ['working', 'Working in the Claude app'],
-  waiting: ['needs', 'Waiting for you in the Claude app'],
+  busy: ['working', 'In the Claude app'],
+  waiting: ['needs', 'In the Claude app'],
 };
 
 const SIGNED_OUT = ['authentication_failed', 'oauth_org_not_allowed'];
@@ -218,16 +218,16 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const title = clip(String(name).replace(/\s+/g, ' ').trim(), 60);
     if (title) Object.assign(agent, { name: title, unnamed: false });
-    if (title && agent.shared) this.#retitle(agent);
+    if (title && agent.shared) this.#retitle(agent).catch((error) => console.error(`Could not rename a chat: ${error.message}`));
     this.#changed(agent);
   }
 
   /** Gives the saved chat the agent's name. The Claude app can put its own name back, so that one is ignored from now on. */
-  #retitle(agent) {
+  async #retitle(agent) {
     if (agent.title === agent.name) return;
     agent.oldTitle = agent.title;
     agent.title = agent.name;
-    this.#chats.rename(agent.sessionId, agent.name, agent.cwd).catch((error) => console.error(`Could not rename a chat: ${error.message}`));
+    await this.#chats.rename(agent.sessionId, agent.name, agent.cwd);
   }
 
   async setMode(id, mode) {
@@ -266,7 +266,7 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const made = agent.made && (await this.#disk.isOwn(agent.cwd));
     const shared = [...this.#agents.values()].some((other) => other !== agent && isInside(other.cwd, agent.cwd));
-    return { folder: agent.cwd, made, shared, files: made ? await this.#disk.count(agent.cwd) : 0 };
+    return { folder: agent.cwd, made, shared, claude: agent.shared, files: made ? await this.#disk.count(agent.cwd) : 0 };
   }
 
   /** Deletes the chat for good, and the folder too if the app made it and the user wants that. */
@@ -347,6 +347,24 @@ export class Engine extends EventEmitter {
     return watched ? this.watch(watched.id) : Promise.resolve();
   }
 
+  /** Shows this chat in the Claude app. From then on both use the same one. */
+  async openInClaude(id) {
+    const agent = this.#get(id);
+    if (agent.leaving) throw new Error('This chat is being deleted.');
+    if (agent.state === 'working') throw new Error('It is still working here. Wait until it is done, or stop it first.');
+    if (!agent.sessionId) throw new Error('Send a message first. Then there is a chat to open.');
+    if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
+    if (agent.live) {
+      this.#close(agent);
+      await new Promise((done) => setTimeout(done, this.#closingTime)); // it can write a last line while it closes
+    }
+    if (!agent.shared) await this.#retitle(agent);
+    await this.#chats.handOver(agent.sessionId, agent.cwd);
+    if (agent.shared) return;
+    Object.assign(agent, { shared: true, syncedAt: Date.now() });
+    this.#changed(agent, agent.updatedAt);
+  }
+
   /** `open` says what other Claude windows are doing: chat id -> 'busy', 'waiting' or 'idle'. */
   syncOpen(open) {
     for (const agent of this.#agents.values()) {
@@ -377,7 +395,10 @@ export class Engine extends EventEmitter {
 
   #follow(agent, chat) {
     agent.changedAt = Math.max(agent.changedAt, chat.updatedAt);
-    if (!agent.shared) return;
+    if (!agent.shared) {
+      agent.title = chat.title; // only a guess, so the name given here stays
+      return;
+    }
     if (agent.imported && chat.archived !== agent.archived) {
       agent.archived = chat.archived;
       if (chat.archived) this.emit('event', { type: 'removed', id: agent.id });
@@ -539,6 +560,7 @@ export class Engine extends EventEmitter {
       status,
       activity,
       elsewhere,
+      canOpen: agent.sessionId !== '',
       mode: agent.mode,
       model: agent.model,
       effort: agent.effort,

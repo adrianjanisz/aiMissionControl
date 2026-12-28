@@ -18,6 +18,8 @@ function fakeChats() {
     reads: 0, renamed: [], doing: {},
     open: async () => new Map(Object.entries(chats.doing)),
     list: () => [...saved.values()].map(({ chat }) => ({ ...chat })),
+    opened: [],
+    handOver: async (id) => { if (chats.refuse) throw new Error(chats.refuse); chats.opened.push([id, saved.get(id).chat.title]); },
     changedAt: async (id) => saved.get(id)?.chat.updatedAt ?? 0,
     read: async (id) => { chats.reads++; return structuredClone(saved.get(id).rows); },
     rename: async (id, title) => { chats.renamed.push([id, title]); saved.get(id).chat.title = title; },
@@ -192,7 +194,7 @@ test('a chat the Claude app is working on is locked here until it is done', asyn
   chats.doing.a = 'busy'; // not noticed yet when the message is sent
   await assert.rejects(engine.send('a', 'Me too'), /still working on this chat in the Claude app/);
   await assert.rejects(engine.remove('a'), /Stop it there first/);
-  assert.deepEqual(now(), ['working', 'Working in the Claude app', 'busy']);
+  assert.deepEqual(now(), ['working', 'In the Claude app', 'busy']);
   assert.equal(runs.length, 0);
   assert.equal(engine.isBusy(), false); // closing the window has nothing to wait for
 
@@ -203,7 +205,7 @@ test('a chat the Claude app is working on is locked here until it is done', asyn
   assert.deepEqual([step().title, step().status], ['Run the tests', 'running']);
   chats.doing.a = 'waiting';
   engine.syncOpen(await chats.open());
-  assert.deepEqual(now(), ['needs', 'Waiting for you in the Claude app', 'waiting']);
+  assert.deepEqual(now(), ['needs', 'In the Claude app', 'waiting']);
 
   await tick(10);
   chats.write('a', 'user', [{ type: 'tool_result', tool_use_id: 't1', content: 'passed' }]);
@@ -215,5 +217,35 @@ test('a chat the Claude app is working on is locked here until it is done', asyn
   events.length = 0;
   await engine.send('a', 'Now me');
   assert.equal(texts('a').at(-1), 'Now me');
+  engine.shutdown();
+});
+
+test('a chat made here opens in the Claude app as the same chat, under its own name', async () => {
+  const { engine, chats, runs, names, texts } = setup({ closingTime: 5 });
+  const { id } = await engine.create({ name: 'My essay' });
+  await assert.rejects(engine.openInClaude(id), /Send a message first/);
+  await engine.send(id, 'Go');
+  await assert.rejects(engine.openInClaude(id), /still working here/);
+  chats.add('own-1', 'Go', { byPerson: false });
+  runs[0].say({ ...says('m1', { type: 'text', text: 'Done.' }), session_id: 'own-1' });
+  runs[0].say({ ...ok, session_id: 'own-1' });
+  await tick();
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['My essay']); // the saved chat's own name is only a guess
+  assert.equal(engine.list()[0].canOpen, true);
+
+  chats.refuse = 'Not signed in';
+  await assert.rejects(engine.openInClaude(id), /Not signed in/);
+  chats.refuse = '';
+  await engine.openInClaude(id);
+  assert.deepEqual(chats.opened, [['own-1', 'My essay']]);
+  assert.equal(runs[0].closed, true);
+
+  await tick(10);
+  chats.write('own-1', 'user', 'Longer please', Date.now());
+  await engine.syncChats(chats.list());
+  await engine.watch(id);
+  assert.deepEqual(names(), ['My essay']); // one planet, not two
+  assert.deepEqual(texts(id), ['Go', 'Done.', 'Longer please']);
   engine.shutdown();
 });

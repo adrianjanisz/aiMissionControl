@@ -32,6 +32,10 @@ const ICONS = {
     ['circle', { cx: 12.5, cy: 8, r: 1.2, class: 'dot' }],
   ],
   folder: [['path', { d: 'M2 12.5v-9h4.2l1.6 2H14v7z' }]],
+  out: [
+    ['path', { d: 'M6.5 3H3v10h10V9.5' }],
+    ['path', { d: 'M9.5 2.5h4v4M13.2 2.8L7.5 8.5' }],
+  ],
   chevron: [['path', { d: 'M6 4l4 4-4 4' }]],
   down: [['path', { d: 'M8 3v10M4 9l4 4 4-4' }]],
   send: [['path', { d: 'M8 13V3M4 7l4-4 4 4' }]],

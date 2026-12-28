@@ -106,6 +106,7 @@ const calls = {
     const problem = await shell.openPath(engine.folder(text(id, 100)));
     if (problem) throw new Error('That folder could not be opened.');
   },
+  openInClaude: (id) => engine.openInClaude(text(id, 100)),
   async openLink(link) {
     const url = new URL(text(link, 4_000));
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only web links can be opened.');

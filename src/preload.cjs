@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const METHODS = [
   'list', 'transcript', 'watch', 'create', 'send', 'interrupt', 'respond', 'rename', 'setMode', 'markSeen', 'remove',
-  'models', 'setModel', 'setEffort', 'removal', 'pickFolder', 'openFolder', 'openLink', 'auth', 'signIn',
+  'models', 'setModel', 'setEffort', 'removal', 'pickFolder', 'openFolder', 'openInClaude', 'openLink', 'auth', 'signIn',
   'speech', 'speechDownload', 'speechCancel', 'music', 'pickSong', 'useSong',
 ];
 
