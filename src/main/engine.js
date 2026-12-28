@@ -1,0 +1,599 @@
+// Runs the agents. Each one is a long-lived Claude Code conversation in its own folder.
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { clip, describeTool, requestDetail, resultText } from './describe.js';
+
+export const MODES = ['default', 'acceptEdits', 'plan'];
+
+const OUTPUT_LIMIT = 8_000; // characters of a tool's output kept in the transcript
+const IDLE_CLOSE = 5 * 60_000; // a quiet agent's process is closed after this, and resumed on the next message
+const STOP_PATIENCE = 8_000; // how long Stop waits before closing the process
+const HELPER_LINGER = 4_000; // how long a finished helper stays on the map
+
+const SIGNED_OUT = ['authentication_failed', 'oauth_org_not_allowed'];
+
+const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** A stream of user messages that stays open until end() is called. */
+function createInput() {
+  const queue = [];
+  let wake = () => {};
+  let ended = false;
+  return {
+    push(text) {
+      queue.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null });
+      wake();
+    },
+    end() {
+      ended = true;
+      wake();
+    },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        if (queue.length) yield queue.shift();
+        else if (ended) return;
+        else await new Promise((done) => (wake = done));
+      }
+    },
+  };
+}
+
+export class Engine extends EventEmitter {
+  #agents = new Map();
+  #query;
+  #saves;
+  #makeFolder;
+  #trustFolder;
+  #options;
+  #idleClose;
+
+  /**
+   * query        the SDK's query(), or a stand-in for tests
+   * saves        see saves.js
+   * makeFolder   (name) => new folder path
+   * trustFolder  (cwd) => may this folder's own Claude settings be used?
+   * options      passed on to every query (env, executable)
+   *
+   * Emits 'event' with the events in docs/CONTRACT.md, and 'signed-out'.
+   */
+  constructor({ query, saves, makeFolder, trustFolder = async () => true, options = {}, idleClose = IDLE_CLOSE }) {
+    super();
+    this.#query = query;
+    this.#saves = saves;
+    this.#makeFolder = makeFolder;
+    this.#trustFolder = trustFolder;
+    this.#options = options;
+    this.#idleClose = idleClose;
+    for (const saved of saves.loadAgents()) this.#restore(saved);
+  }
+
+  // ---- What the window can ask for ----
+
+  list = () => [...this.#agents.values()].map((agent) => this.#view(agent));
+
+  transcript = (id) => this.#items(this.#get(id));
+
+  async create({ name = '', prompt = '', cwd = '', mode = 'default', model = '' }) {
+    const text = prompt.trim();
+    const title = clip(name.replace(/\s+/g, ' ').trim() || text.split('\n')[0].trim() || 'New agent', 60);
+    if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
+    const trusted = cwd ? await this.#trustFolder(cwd) : true;
+    const folder = cwd || (await this.#makeFolder(title));
+    const sharing = [...this.#agents.values()].find((other) => other.cwd.toLowerCase() === folder.toLowerCase());
+
+    const now = Date.now();
+    const agent = this.#blank({
+      id: randomUUID(), name: title, cwd: folder, mode, model, trusted, createdAt: now, updatedAt: now, turns: 0, sessionId: '',
+    });
+    agent.items = [];
+    this.#agents.set(agent.id, agent);
+    this.#changed(agent);
+    if (sharing) {
+      this.#note(agent, 'info', `"${sharing.name}" works in this folder too. They can overwrite each other's changes.`);
+    }
+    if (text) this.send(agent.id, text);
+    return this.#view(agent);
+  }
+
+  send(id, text) {
+    const agent = this.#get(id);
+    const message = String(text).trim();
+    if (!message) return;
+    this.#put(agent, { id: randomUUID(), kind: 'user', text: message, at: Date.now() });
+    clearTimeout(agent.idleTimer);
+    agent.live ??= this.#start(agent);
+    agent.live.input.push(message);
+    if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
+  }
+
+  async interrupt(id) {
+    const agent = this.#get(id);
+    const { live } = agent;
+    if (!live || live.stopping || (agent.state !== 'working' && !agent.pendings.size)) return;
+    live.stopping = true;
+    this.#set(agent, { activity: 'Stopping' });
+    this.#dismiss(agent, 'The user stopped this turn.');
+    const force = setTimeout(() => {
+      if (agent.live !== live || !live.stopping) return;
+      this.#close(agent);
+      this.#stopped(agent);
+    }, STOP_PATIENCE);
+    live.forceTimer = force;
+    await live.query.interrupt().catch(() => {});
+  }
+
+  respond(id, pendingId, response) {
+    this.#get(id).pendings.get(pendingId)?.answer(response ?? {});
+  }
+
+  rename(id, name) {
+    const agent = this.#get(id);
+    const title = clip(String(name).replace(/\s+/g, ' ').trim(), 60);
+    if (title) agent.name = title;
+    this.#changed(agent);
+  }
+
+  async setMode(id, mode) {
+    const agent = this.#get(id);
+    if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
+    const result = await agent.live?.query.setPermissionMode(mode);
+    agent.mode = MODES.includes(result?.mode) ? result.mode : mode;
+    this.#changed(agent);
+  }
+
+  markSeen(id) {
+    const agent = this.#get(id);
+    if (agent.state === 'done') this.#set(agent, { state: 'idle', activity: '' });
+  }
+
+  remove(id) {
+    const agent = this.#get(id);
+    this.#agents.delete(id);
+    this.#dismiss(agent, 'The user closed this chat.');
+    this.#close(agent);
+    this.#saves.saveAgents(this.#saved);
+    this.#saves.setAside(id);
+    this.emit('event', { type: 'removed', id });
+  }
+
+  folder = (id) => this.#get(id).cwd;
+
+  isBusy = () => [...this.#agents.values()].some((agent) => agent.state === 'working' || agent.pendings.size > 0);
+
+  shutdown() {
+    for (const agent of this.#agents.values()) this.#close(agent);
+    this.#saves.flush();
+  }
+
+  // ---- State ----
+
+  #get(id) {
+    const agent = this.#agents.get(id);
+    if (!agent) throw new Error('That agent is no longer on the map.');
+    return agent;
+  }
+
+  #blank(saved) {
+    return {
+      ...saved,
+      state: 'idle', // idle | working | done | error. "needs" comes from pendings
+      activity: '',
+      items: null, // read from disk when first needed
+      pendings: new Map(),
+      helpers: new Map(),
+      live: null, // the running query
+      idleTimer: null,
+    };
+  }
+
+  #restore(saved) {
+    const agent = this.#blank({
+      id: saved.id,
+      name: saved.name,
+      cwd: saved.cwd,
+      mode: MODES.includes(saved.mode) ? saved.mode : 'default',
+      model: saved.model ?? '',
+      trusted: saved.trusted === true,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
+      turns: saved.turns ?? 0,
+      sessionId: saved.sessionId ?? '',
+    });
+    this.#agents.set(agent.id, agent);
+    if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
+    if (saved.state === 'error') Object.assign(agent, { state: 'error', activity: 'Stopped with an error' });
+    if (saved.state === 'working') {
+      this.#note(agent, 'info', 'The app closed while this was running. Send a message to carry on.');
+      this.#saves.saveAgents(this.#saved); // so this is only said once
+    }
+  }
+
+  #saved = () =>
+    [...this.#agents.values()].map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+      cwd: agent.cwd,
+      mode: agent.mode,
+      model: agent.model,
+      trusted: agent.trusted,
+      createdAt: agent.createdAt,
+      updatedAt: agent.updatedAt,
+      turns: agent.turns,
+      sessionId: agent.sessionId,
+      state: agent.state,
+    }));
+
+  #view(agent) {
+    const pending = agent.pendings.values().next().value?.view ?? null;
+    return {
+      id: agent.id,
+      name: agent.name,
+      cwd: agent.cwd,
+      status: pending ? 'needs' : agent.state,
+      activity: pending ? pending.activity : agent.activity,
+      mode: agent.mode,
+      model: agent.model,
+      createdAt: agent.createdAt,
+      updatedAt: agent.updatedAt,
+      helpers: [...agent.helpers.values()],
+      pending: pending && pending.request,
+      pendingCount: agent.pendings.size,
+      turns: agent.turns,
+    };
+  }
+
+  #changed(agent) {
+    if (this.#agents.get(agent.id) !== agent) return;
+    agent.updatedAt = Date.now();
+    this.#saves.saveAgents(this.#saved);
+    this.emit('event', { type: 'agent', agent: this.#view(agent) });
+  }
+
+  #set(agent, changes) {
+    if (Object.entries(changes).every(([key, value]) => agent[key] === value)) return;
+    Object.assign(agent, changes);
+    this.#changed(agent);
+  }
+
+  #items(agent) {
+    agent.items ??= this.#saves.loadItems(agent.id).map((item) => {
+      // Nothing can still be running in a transcript that was read from disk.
+      if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'error' };
+      if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
+      return item;
+    });
+    return agent.items;
+  }
+
+  #put(agent, item) {
+    if (this.#agents.get(agent.id) !== agent) return;
+    const items = this.#items(agent);
+    const at = items.findLastIndex((other) => other.id === item.id);
+    if (at < 0) items.push(item);
+    else items[at] = item;
+    this.#saves.saveItems(agent.id, () => items);
+    this.emit('event', { type: 'item', id: agent.id, item });
+  }
+
+  #note(agent, tone, text) {
+    this.#put(agent, { id: randomUUID(), kind: 'notice', tone, text, at: Date.now() });
+  }
+
+  // ---- Running ----
+
+  #start(agent) {
+    const input = createInput();
+    const live = { input, query: null, closed: false, stopping: false, forceTimer: null, text: null, errors: '', warned: false };
+    live.query = this.#query({
+      prompt: input,
+      options: {
+        ...this.#options,
+        cwd: agent.cwd,
+        permissionMode: agent.mode,
+        systemPrompt: { type: 'preset', preset: 'claude_code' },
+        tools: { type: 'preset', preset: 'claude_code' },
+        settingSources: agent.trusted ? ['user', 'project', 'local'] : ['user'],
+        includePartialMessages: true,
+        canUseTool: (tool, toolInput, context) => this.#ask(agent, live, tool, toolInput, context),
+        stderr: (text) => {
+          live.errors = (live.errors + text).slice(-2_000);
+        },
+        ...(agent.model && { model: agent.model }),
+        ...(agent.sessionId && { resume: agent.sessionId }),
+      },
+    });
+    this.#listen(agent, live);
+    return live;
+  }
+
+  async #listen(agent, live) {
+    let problem = '';
+    try {
+      for await (const message of live.query) {
+        if (live.closed) return;
+        this.#receive(agent, live, message);
+      }
+    } catch (error) {
+      problem = error?.message ?? String(error);
+    }
+    if (live.closed) return;
+    this.#close(agent);
+    if (live.stopping) return this.#stopped(agent);
+    if (agent.state !== 'working') return;
+    if (/no conversation found/i.test(`${problem} ${live.errors}`)) {
+      agent.sessionId = '';
+      this.#fail(agent, "This chat's memory could not be loaded. Send your message again to start fresh in the same folder.");
+    } else {
+      this.#fail(agent, problem || live.errors.trim() || 'Claude stopped unexpectedly.');
+    }
+  }
+
+  #close(agent) {
+    const { live } = agent;
+    clearTimeout(agent.idleTimer);
+    if (!live) return;
+    agent.live = null;
+    live.closed = true;
+    clearTimeout(live.forceTimer);
+    this.#settleText(agent, live);
+    this.#dismiss(agent, 'The chat was closed.');
+    agent.helpers.clear();
+    live.input.end();
+    try {
+      live.query.close();
+    } catch {
+      // Already gone.
+    }
+  }
+
+  #fail(agent, text) {
+    this.#note(agent, 'error', text);
+    this.#endTools(agent);
+    this.#set(agent, { state: 'error', activity: 'Stopped with an error' });
+  }
+
+  #stopped(agent) {
+    this.#endTools(agent);
+    this.#note(agent, 'info', 'You stopped this turn.');
+    this.#set(agent, { state: 'idle', activity: '' });
+  }
+
+  /** Steps that were cut off never report back. */
+  #endTools(agent) {
+    for (const item of this.#items(agent)) {
+      if (item.kind === 'tool' && item.status === 'running') this.#put(agent, { ...item, status: 'error' });
+    }
+  }
+
+  // ---- Approvals and questions ----
+
+  #ask(agent, live, tool, input, context) {
+    if (live.stopping || live.closed) {
+      return Promise.resolve({ behavior: 'deny', message: 'The user stopped this turn.', interrupt: true });
+    }
+    return new Promise((done) => {
+      const id = context.requestId ?? randomUUID();
+      const settle = (result) => {
+        if (!agent.pendings.delete(id)) return;
+        done(result);
+        this.#changed(agent);
+      };
+      const deny = (message, interrupt = false) => settle({ behavior: 'deny', message, interrupt });
+
+      agent.pendings.set(id, {
+        view: tool === 'AskUserQuestion' ? questionView(id, input) : permissionView(id, tool, input, context, agent.cwd),
+        dismiss: (message) => deny(message, true),
+        answer: (response) => {
+          if (tool === 'AskUserQuestion') {
+            if (!response.answers) return deny('The user skipped the question.');
+            this.#note(agent, 'info', `You answered: ${Object.values(response.answers).join('; ')}`);
+            return settle({ behavior: 'allow', updatedInput: { ...input, answers: response.answers } });
+          }
+          if (response.allow !== true) {
+            const message = String(response.message ?? '').trim();
+            this.#note(agent, 'info', message ? `You said no: ${message}` : 'You said no.');
+            return deny(message ? `The user said no: ${message}` : 'The user said no to this.');
+          }
+          const always = response.always === true && !context.suppressAlwaysAllowRule;
+          settle({
+            behavior: 'allow',
+            updatedInput: input,
+            // "For this chat" must stay in this chat, whatever Claude Code suggests.
+            ...(always && { updatedPermissions: (context.suggestions ?? []).map((rule) => ({ ...rule, destination: 'session' })) }),
+          });
+        },
+      });
+      context.signal?.addEventListener('abort', () => deny('This request was cancelled.'), { once: true });
+      this.#changed(agent);
+    });
+  }
+
+  #dismiss(agent, message) {
+    for (const pending of [...agent.pendings.values()]) pending.dismiss(message);
+  }
+
+  // ---- Messages from Claude ----
+
+  #receive(agent, live, message) {
+    if (message.session_id && !message.parent_tool_use_id && message.session_id !== agent.sessionId) {
+      agent.sessionId = message.session_id;
+      this.#saves.saveAgents(this.#saved);
+    }
+    switch (message.type) {
+      case 'system':
+        return this.#receiveSystem(agent, message);
+      case 'stream_event':
+        if (!message.parent_tool_use_id) this.#receivePartial(agent, live, message.event);
+        return;
+      case 'assistant':
+        if (!message.parent_tool_use_id) this.#receiveAssistant(agent, live, message);
+        return;
+      case 'user':
+        if (!message.parent_tool_use_id) this.#receiveResults(agent, message);
+        return;
+      case 'rate_limit_event':
+        return this.#receiveLimit(agent, live, message.rate_limit_info);
+      case 'result':
+        return this.#receiveResult(agent, live, message);
+    }
+  }
+
+  #receiveSystem(agent, message) {
+    if (message.permissionMode && MODES.includes(message.permissionMode)) this.#set(agent, { mode: message.permissionMode });
+    if (message.subtype === 'status' && message.status === 'compacting') this.#set(agent, { activity: 'Tidying its memory' });
+    if (message.ambient || message.skip_transcript) return;
+    if (message.subtype === 'task_started' && (message.task_type === 'local_agent' || message.subagent_type)) {
+      agent.helpers.set(message.task_id, { id: message.task_id, name: clip(message.description, 40), status: 'working' });
+      this.#changed(agent);
+    }
+    if (message.subtype === 'task_notification' && agent.helpers.has(message.task_id)) {
+      const helper = agent.helpers.get(message.task_id);
+      const ended = { ...helper, status: message.status === 'completed' ? 'done' : 'error' };
+      agent.helpers.set(message.task_id, ended);
+      this.#changed(agent);
+      setTimeout(() => {
+        // Leave it alone if the same helper was started again.
+        if (agent.helpers.get(message.task_id) === ended && agent.helpers.delete(message.task_id)) this.#changed(agent);
+      }, HELPER_LINGER).unref?.();
+    }
+  }
+
+  #busy(agent, live, activity) {
+    // Claude can also start a turn by itself, for example when a background task ends.
+    if (live.stopping) return;
+    clearTimeout(agent.idleTimer);
+    this.#set(agent, { state: 'working', activity });
+  }
+
+  #receivePartial(agent, live, event) {
+    if (event.type === 'message_start') {
+      live.messageId = event.message.id;
+      this.#busy(agent, live, 'Thinking');
+    } else if (event.type === 'content_block_start' && event.content_block.type === 'text') {
+      this.#settleText(agent, live);
+      live.text = { messageId: live.messageId, item: { id: randomUUID(), kind: 'assistant', text: '', streaming: true, at: Date.now() } };
+      this.#busy(agent, live, 'Writing a reply');
+    } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta' && live.text) {
+      const { item } = live.text;
+      if (!item.text) this.#put(agent, item);
+      item.text += event.delta.text;
+      this.#saves.saveItems(agent.id, () => this.#items(agent));
+      this.emit('event', { type: 'delta', id: agent.id, itemId: item.id, text: event.delta.text });
+    } else if (event.type === 'content_block_stop') {
+      this.#settleText(agent, live);
+    }
+  }
+
+  #settleText(agent, live) {
+    const open = live.text;
+    live.text = null;
+    if (open?.item.text) this.#put(agent, { ...open.item, streaming: false });
+  }
+
+  #receiveAssistant(agent, live, { message, error }) {
+    if (SIGNED_OUT.includes(error)) {
+      live.text = null;
+      this.#note(agent, 'error', 'Claude is not signed in. Sign in, then send your message again.');
+      this.emit('signed-out');
+      return;
+    }
+    for (const block of message.content) {
+      if (block.type === 'text' && block.text) {
+        // The finished block replaces the one that was streaming, so a dropped piece never sticks.
+        const open = live.text?.messageId === message.id ? live.text.item : null;
+        live.text = null;
+        this.#put(agent, {
+          id: open?.id ?? randomUUID(), kind: 'assistant', text: block.text, streaming: false, at: open?.at ?? Date.now(),
+        });
+      } else if (block.type === 'tool_use') {
+        const { doing, detail } = describeTool(block.name, block.input, agent.cwd);
+        this.#put(agent, {
+          id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: 'running', output: '', at: Date.now(),
+        });
+        this.#busy(agent, live, doing);
+      }
+    }
+  }
+
+  #receiveResults(agent, { message }) {
+    if (!Array.isArray(message.content)) return;
+    for (const block of message.content) {
+      if (block.type !== 'tool_result') continue;
+      const item = this.#items(agent).findLast((other) => other.id === block.tool_use_id);
+      if (!item) continue;
+      this.#put(agent, { ...item, status: block.is_error ? 'error' : 'ok', output: resultText(block.content, OUTPUT_LIMIT) });
+    }
+  }
+
+  #receiveLimit(agent, live, info) {
+    if (info?.status !== 'rejected' || live.warned) return;
+    live.warned = true;
+    const at = info.resetsAt && new Date(info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt);
+    const when = at ? ` It resets ${at.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : '';
+    this.#note(agent, 'error', `You have reached your Claude plan's limit.${when}`);
+  }
+
+  #receiveResult(agent, live, message) {
+    this.#settleText(agent, live);
+    live.warned = false;
+    agent.turns += 1;
+    if (live.stopping) {
+      live.stopping = false;
+      clearTimeout(live.forceTimer);
+      this.#stopped(agent);
+    } else if (message.is_error || message.subtype !== 'success') {
+      const text = message.errors?.filter(Boolean).join('\n');
+      if (text) this.#note(agent, 'error', text);
+      this.#endTools(agent);
+      this.#set(agent, { state: 'error', activity: 'Stopped with an error' });
+    } else if (message.queued_turn_count > 0) {
+      this.#set(agent, { activity: 'Reading your next message' });
+    } else {
+      this.#set(agent, { state: 'done', activity: 'Finished' });
+    }
+    this.#rest(agent, live);
+  }
+
+  /** Each open conversation holds a few hundred MB, so quiet ones are closed. The chat resumes on the next message. */
+  #rest(agent, live) {
+    clearTimeout(agent.idleTimer);
+    agent.idleTimer = setTimeout(() => {
+      if (agent.live !== live || agent.state === 'working' || agent.pendings.size) return;
+      if ([...agent.helpers.values()].some((helper) => helper.status === 'working')) return this.#rest(agent, live);
+      this.#close(agent);
+    }, this.#idleClose);
+    agent.idleTimer.unref?.();
+  }
+}
+
+function permissionView(id, tool, input, context, cwd) {
+  const { ask } = describeTool(tool, input, cwd);
+  const outside = context.blockedPath ? `This is outside its folder: ${context.blockedPath}` : '';
+  const why = input.description || context.description || context.decisionReason || '';
+  return {
+    activity: `Wants to ${lowerFirst(ask)}`,
+    request: {
+      id,
+      kind: 'permission',
+      tool,
+      title: ask,
+      description: [why, outside].filter(Boolean).join('\n'),
+      detail: requestDetail(tool, input, cwd),
+      canAlways: Boolean(context.suggestions?.length) && !context.suppressAlwaysAllowRule,
+      careful: context.defaultToNo === true,
+    },
+  };
+}
+
+function questionView(id, input) {
+  const questions = (Array.isArray(input.questions) ? input.questions : []).map((entry) => ({
+    question: String(entry.question ?? ''),
+    header: String(entry.header ?? ''),
+    multiSelect: entry.multiSelect === true,
+    options: (entry.options ?? []).map((option) => ({
+      label: String(option.label ?? ''),
+      description: String(option.description ?? ''),
+    })),
+  }));
+  return { activity: 'Has a question for you', request: { id, kind: 'question', questions } };
+}
