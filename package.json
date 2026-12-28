@@ -1,6 +1,6 @@
 {
   "name": "agents-ui",
-  "productName": "Event Horizon",
+  "productName": "AI Mission Control",
   "version": "0.1.0",
   "private": true,
   "description": "A star map of Claude agents you can fly to and prompt.",

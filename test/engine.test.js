@@ -230,7 +230,7 @@ test('agents survive a restart, and one cut off mid-turn says so once', async ()
 /** An engine over real temporary folders. "trash" moves things to a bin folder, as Windows does. */
 function setupOnDisk() {
   const root = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
-  const [parent, home, bin, chosen] = ['Event Horizon', 'claude', 'bin', 'my project'].map((name) => path.join(root, name));
+  const [parent, home, bin, chosen] = ['AI Mission Control', 'claude', 'bin', 'my project'].map((name) => path.join(root, name));
   for (const dir of [parent, home, bin, chosen]) mkdirSync(dir);
   writeFileSync(path.join(chosen, 'mine.txt'), 'precious');
   const trashed = [];
@@ -374,7 +374,7 @@ test("an untrusted folder's own settings are left out", async () => {
 
 test('a chat opens empty and is named by its first real message', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
-  const parent = path.join(dir, 'Event Horizon');
+  const parent = path.join(dir, 'AI Mission Control');
   const options = { dir, makeFolder: (name) => makeFolder(parent, name), renameFolder: renameEmptyFolder };
   const { engine, runs, saves } = setup(options);
   const find = (from, id) => from.list().find((agent) => agent.id === id);

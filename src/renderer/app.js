@@ -3,6 +3,13 @@ import { createSpace } from './space/index.js';
 import { createStore } from './store.js';
 import { createUI } from './ui/index.js';
 
+// Settings saved under the app's old name.
+for (const key of Object.keys(localStorage)) {
+  if (!key.startsWith('event-horizon.')) continue;
+  localStorage.setItem(key.replace('event-horizon.', 'mission-control.'), localStorage.getItem(key));
+  localStorage.removeItem(key);
+}
+
 const bridge = window.bridge ?? createMockBridge();
 const store = createStore(bridge);
 

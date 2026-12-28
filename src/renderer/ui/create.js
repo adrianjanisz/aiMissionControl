@@ -4,7 +4,7 @@ import { button, explain, h, icon, setText } from './dom.js';
 import { createModelPicker } from './model.js';
 import { MODES } from './words.js';
 
-const MODEL_KEY = 'event-horizon.model';
+const MODEL_KEY = 'mission-control.model';
 
 function savedModel() {
   try {

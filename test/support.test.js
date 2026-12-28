@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -7,6 +7,7 @@ import { agentEnv } from '../src/main/claude.js';
 import { describeTool, nearPath, requestDetail, resultText } from '../src/main/describe.js';
 import { byteRange, contentPolicy, resolveRequest } from '../src/main/files.js';
 import { folderName, makeFolder } from '../src/main/folders.js';
+import { adoptFolder } from '../src/main/moving.js';
 import { Music } from '../src/main/music.js';
 import { Saves } from '../src/main/saves.js';
 
@@ -113,4 +114,23 @@ test('the chosen song is remembered, and forgotten only while its file is gone',
 
   writeFileSync(file, 'not json');
   assert.deepEqual(new Music(file).current, { song: '', own: false });
+});
+
+test('data saved under the old name moves along once, and never over newer data', () => {
+  const dir = temp();
+  const [old, current] = ['old', 'new'].map((name) => path.join(dir, name));
+  assert.equal(adoptFolder(old, current), current); // nothing to bring along
+  assert.ok(!existsSync(current));
+
+  mkdirSync(old);
+  writeFileSync(path.join(old, 'chat.json'), 'first');
+  assert.equal(adoptFolder(old, current), current);
+  assert.equal(readFileSync(path.join(current, 'chat.json'), 'utf8'), 'first');
+  assert.ok(!existsSync(old));
+
+  mkdirSync(old);
+  writeFileSync(path.join(old, 'chat.json'), 'second');
+  assert.equal(adoptFolder(old, current), current);
+  assert.equal(readFileSync(path.join(current, 'chat.json'), 'utf8'), 'first');
+  assert.ok(existsSync(old));
 });

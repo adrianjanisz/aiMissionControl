@@ -69,7 +69,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
     agents.set(id, {
       id,
       name,
-      cwd: `C:\\Users\\you\\Documents\\Event Horizon\\${name}`,
+      cwd: `C:\\Users\\you\\Documents\\AI Mission Control\\${name}`,
       status,
       activity: '',
       mode: 'default',

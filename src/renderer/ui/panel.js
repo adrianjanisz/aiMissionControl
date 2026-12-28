@@ -9,7 +9,7 @@ import { MODES, STATUS_WORDS, baseName } from './words.js';
 
 const MIN_WIDTH = 360;
 const START_WIDTH = 460;
-const WIDTH_KEY = 'event-horizon.panel-width';
+const WIDTH_KEY = 'mission-control.panel-width';
 
 function savedWidth() {
   const width = Number(localStorage.getItem(WIDTH_KEY));

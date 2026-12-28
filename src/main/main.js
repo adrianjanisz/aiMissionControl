@@ -7,17 +7,20 @@ import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
 import { folderSettings, makeFolder, renameEmptyFolder } from './folders.js';
+import { adoptFolder, NAME, OLD_NAME } from './moving.js';
 import { Music, SONG_TYPES } from './music.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { Saves } from './saves.js';
 import { Speech } from './speech.js';
 
-export const APP_ID = 'EventHorizon.AgentMap';
+export const APP_ID = 'AIMissionControl.AgentMap';
 
 const DEMO = process.argv.includes('--demo');
 const dataDir = app.commandLine.getSwitchValue('data-dir');
+const inAppData = (name) => path.join(app.getPath('appData'), name);
 if (dataDir) app.setPath('userData', path.resolve(dataDir));
-else if (DEMO) app.setPath('userData', path.join(app.getPath('appData'), 'Event Horizon Demo'));
+else if (DEMO) app.setPath('userData', inAppData(`${NAME} Demo`));
+else app.setPath('userData', adoptFolder(inAppData(OLD_NAME), inAppData(NAME)));
 
 app.setAppUserModelId(APP_ID);
 app.commandLine.appendSwitch('force_high_performance_gpu');
@@ -173,7 +176,8 @@ function startEngine() {
     );
   });
   speech = new Speech({ dir: speechDir(), onChange: (state) => tell({ type: 'speech', speech: state }) });
-  const parent = path.join(app.getPath('documents'), 'Event Horizon');
+  // Agents from before the new name keep their folders where they are, because Claude finds a chat by its folder.
+  const [parent, oldParent] = [NAME, OLD_NAME].map((name) => path.join(app.getPath('documents'), name));
   engine = new Engine({
     query,
     saves: new Saves(path.join(app.getPath('userData'), 'agents')),
@@ -181,7 +185,7 @@ function startEngine() {
     renameFolder: renameEmptyFolder,
     trustFolder,
     disk: {
-      isOwn: (folder) => isOwnFolder(parent, folder),
+      isOwn: async (folder) => (await isOwnFolder(parent, folder)) || (await isOwnFolder(oldParent, folder)),
       count: countFiles,
       claudeFiles: (sessions, folderGone) => claudeFiles(claudeHome(), sessions, folderGone),
       trash: (item) => trashPatiently((target) => shell.trashItem(target), item),
@@ -221,7 +225,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 600,
     show: false,
-    title: 'Event Horizon',
+    title: NAME,
     backgroundColor: '#04060a',
     icon: path.join(ROOT, 'assets', 'icon.ico'),
     titleBarStyle: 'hidden',
@@ -264,10 +268,10 @@ function createWindow() {
 
 function createTray() {
   tray = new Tray(icon('tray.png'));
-  tray.setToolTip('Event Horizon');
+  tray.setToolTip(NAME);
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open Event Horizon', click: () => show() },
+      { label: `Open ${NAME}`, click: () => show() },
       { type: 'separator' },
       { label: 'Quit and stop agents', click: () => app.quit() },
     ]),

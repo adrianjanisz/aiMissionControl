@@ -3,7 +3,7 @@ import { onMicrophone } from './dictation-mic.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
 import { createPlayer, THEME } from './music-player.js';
 
-const KEY = 'event-horizon.music';
+const KEY = 'mission-control.music';
 const START = { volume: 0.5, muted: false };
 
 function saved() {

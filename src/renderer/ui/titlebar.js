@@ -19,7 +19,7 @@ export function createTitlebar({ store, onCreate }) {
   const el = h(
     'header',
     { class: 'bar' },
-    h('h1', { class: 'bar-name' }, icon('mark'), 'Event Horizon'),
+    h('h1', { class: 'bar-name' }, icon('mark'), 'AI Mission Control'),
     h('div', { class: 'bar-counts', role: 'group', 'aria-label': 'Agents by status' }, counts.map((entry) => entry.el)),
     create,
   );
