@@ -44,17 +44,6 @@
 }
 
 /* A label with the microphone button at the other end. */
-.eh-ui .dictation-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 4px;
-}
-
-.eh-ui .dictation-row .form-label {
-  margin: 0;
-}
-
 .eh-ui .dictation-top,
 .eh-ui .dictation-actions {
   display: flex;

@@ -1730,23 +1730,10 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
-  margin-top: 16px;
 }
 
 .eh-ui .form-pair > * {
   min-width: 0;
-}
-
-.eh-ui .form-prompt {
-  display: block;
-  min-height: 104px;
-  max-height: 34vh;
-  padding: 10px 12px;
-  field-sizing: content;
-  font-size: 15px;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
-  resize: none;
 }
 
 .eh-ui .form-folder {

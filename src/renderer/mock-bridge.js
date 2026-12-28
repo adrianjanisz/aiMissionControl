@@ -200,7 +200,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
       await wait(120);
       return structuredClone(items.get(id) ?? []);
     },
-    async create({ name, prompt, cwd, mode = 'default', model = '', effort = '' }) {
+    async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = '' }) {
       const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0 });
       if (cwd) agents.get(id).cwd = cwd;
       items.set(id, []);

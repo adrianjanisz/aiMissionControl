@@ -102,18 +102,10 @@ export function createUI({ root, store, bridge }) {
 
   const models = createModels({ store, bridge });
   const signIn = createSignIn({ store, bridge });
-  let formWaiting = false; // the form was put away until there is an account
 
   const form = createForm({
     bridge,
     models,
-    blocked() {
-      if (!signIn.isNeeded()) return false;
-      form.close({ refocus: false });
-      formWaiting = true;
-      signIn.ask('Your new agent is kept here until you have signed in.');
-      return true;
-    },
     async onCreated(agent) {
       form.close({ refocus: false });
       if (await arrival(store, agent.id)) store.select(agent.id);
@@ -143,10 +135,6 @@ export function createUI({ root, store, bridge }) {
   store.subscribe((change) => {
     if (change.type === 'agent') loaded = true;
     if (change.type === 'select' && change.id !== null) form.close({ refocus: false });
-    if (change.type === 'auth' && formWaiting && store.auth.state === 'in') {
-      formWaiting = false;
-      form.open();
-    }
     if (change.type !== 'item' && change.type !== 'delta') empty.hidden = !loaded || store.agents.size > 0 || signIn.isNeeded();
   });
 

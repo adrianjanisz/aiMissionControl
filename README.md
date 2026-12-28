@@ -16,6 +16,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 ## How it works
 
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/Event Horizon`.
+- **New agent** only asks for settings, then opens an empty chat. Leave the name blank and your first message names the agent and its new folder.
 - Agents ask before they change files or run commands, unless you switch that agent to "Edit files freely".
 - Pick the Claude model and effort per chat, when you launch it or later under the message box.
 - Closing the window while agents are working keeps them running in the tray.

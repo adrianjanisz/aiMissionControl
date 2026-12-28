@@ -1,8 +1,8 @@
-// The new-agent form. Closing it keeps everything that was typed.
+// The new-agent form: only settings. It opens an empty chat, and the first message is written there.
+// Closing it keeps everything that was filled in.
 import { button, explain, h, icon, setText } from './dom.js';
-import { createDictation } from './dictation.js';
 import { createModelPicker } from './model.js';
-import { MODES, nameFromPrompt } from './words.js';
+import { MODES } from './words.js';
 
 const MODEL_KEY = 'event-horizon.model';
 
@@ -15,10 +15,8 @@ function savedModel() {
   }
 }
 
-export function createForm({ bridge, models, blocked, onCreated }) {
-  const prompt = h('textarea', { class: 'field form-prompt', rows: 4, id: 'new-prompt', 'aria-describedby': 'new-problem' });
-  const dictation = createDictation({ bridge, input: prompt });
-  const name = h('input', { class: 'field', type: 'text', id: 'new-name', maxlength: 80, placeholder: 'Taken from the prompt', autocomplete: 'off' });
+export function createForm({ bridge, models, onCreated }) {
+  const name = h('input', { class: 'field', type: 'text', id: 'new-name', maxlength: 80, placeholder: 'From your first message', autocomplete: 'off' });
 
   const folderText = h('span', { class: 'form-folder-text' });
   const clearFolder = button({ class: 'icon-btn small', 'aria-label': 'Use a new folder instead', title: 'Use a new folder instead' }, icon('close'));
@@ -42,7 +40,7 @@ export function createForm({ bridge, models, blocked, onCreated }) {
   });
   picker.opener.id = 'new-model';
 
-  /** The model and effort to launch with: `wanted`, as far as it is on offer now. */
+  /** The model and effort to start with: `wanted`, as far as it is on offer now. */
   function offered() {
     const model = models.find(wanted.model);
     if (!model) return { model: '', effort: '' };
@@ -59,7 +57,7 @@ export function createForm({ bridge, models, blocked, onCreated }) {
   picker.set(offered());
 
   const problem = h('p', { class: 'problem', id: 'new-problem', role: 'alert', hidden: true });
-  const launch = h('button', { type: 'submit', class: 'btn primary' }, 'Launch');
+  const start = h('button', { type: 'submit', class: 'btn primary' }, 'Open chat');
   const close = button({ class: 'icon-btn', 'aria-label': 'Close', title: 'Close (Esc)' }, icon('close'));
 
   const el = h(
@@ -69,8 +67,6 @@ export function createForm({ bridge, models, blocked, onCreated }) {
     h(
       'div',
       { class: 'form-body' },
-      h('div', { class: 'dictation-row' }, h('label', { class: 'form-label', for: 'new-prompt' }, 'What should it work on?'), dictation.el),
-      prompt,
       h(
         'div',
         { class: 'form-pair' },
@@ -82,10 +78,9 @@ export function createForm({ bridge, models, blocked, onCreated }) {
       h('fieldset', { class: 'form-modes' }, h('legend', { class: 'form-label' }, 'Permissions'), h('div', { class: 'segments' }, modes.map((entry) => entry.el))),
       about,
     ),
-    h('div', { class: 'form-end' }, problem, launch, h('span', { class: 'key' }, 'Ctrl Enter')),
+    h('div', { class: 'form-end' }, problem, start, h('span', { class: 'key' }, 'Enter')),
   );
 
-  let ownName = false; // the user typed a name, so stop suggesting one
   let cwd = null;
   let sending = false;
   let returnTo = null;
@@ -102,21 +97,13 @@ export function createForm({ bridge, models, blocked, onCreated }) {
   }
 
   function reset() {
-    prompt.value = '';
     name.value = '';
-    ownName = false;
     cwd = null;
     modes[0].input.checked = true;
     setText(about, MODES[0].about);
     drawFolder();
     complain('');
   }
-
-  prompt.addEventListener('input', () => {
-    complain('');
-    if (!ownName) name.value = nameFromPrompt(prompt.value);
-  });
-  name.addEventListener('input', () => (ownName = name.value.trim() !== ''));
 
   chooseFolder.addEventListener('click', async () => {
     try {
@@ -135,20 +122,11 @@ export function createForm({ bridge, models, blocked, onCreated }) {
 
   async function submit() {
     if (sending) return;
-    if (dictation.active) return void dictation.stop(); // finish writing first, never launch without the words
-    const text = prompt.value.trim();
-    if (!text) {
-      complain('Write what it should work on first.');
-      prompt.focus();
-      return;
-    }
-    if (blocked()) return;
-    sending = launch.disabled = true;
-    setText(launch, 'Launching');
+    sending = start.disabled = true;
+    setText(start, 'Opening');
     complain('');
     const request = {
-      name: name.value.trim() || nameFromPrompt(text) || 'New agent',
-      prompt: text,
+      name: name.value.trim(),
       mode: modes.find((entry) => entry.input.checked).input.value,
       ...offered(),
     };
@@ -159,10 +137,10 @@ export function createForm({ bridge, models, blocked, onCreated }) {
       reset();
       onCreated(agent);
     } catch (reason) {
-      complain(`Could not launch it: ${explain(reason, 'something went wrong. Try again.')}`);
+      complain(`Could not open a chat: ${explain(reason, 'something went wrong. Try again.')}`);
     } finally {
-      sending = launch.disabled = false;
-      setText(launch, 'Launch');
+      sending = start.disabled = false;
+      setText(start, 'Open chat');
     }
   }
 
@@ -171,14 +149,11 @@ export function createForm({ bridge, models, blocked, onCreated }) {
     submit();
   });
   el.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.ctrlKey && !event.isComposing) {
-      event.preventDefault();
-      if (!event.repeat) submit();
-    } else if (event.key === 'Enter' && event.target === name) {
-      // Enter in the name field should not launch anything by surprise.
+    if (event.key === 'Enter' && event.repeat) {
+      // The same press that opened the form should not send it off as well.
       event.preventDefault();
     } else if (event.key === 'Tab') {
-      const stops = [...el.querySelectorAll('button, input, textarea')].filter((stop) => !stop.disabled && stop.checkVisibility());
+      const stops = [...el.querySelectorAll('button, input')].filter((stop) => !stop.disabled && stop.checkVisibility());
       const edge = event.shiftKey ? stops[0] : stops.at(-1);
       if (document.activeElement !== edge) return;
       event.preventDefault();
@@ -196,7 +171,7 @@ export function createForm({ bridge, models, blocked, onCreated }) {
     open() {
       if (el.hidden) returnTo = document.activeElement;
       el.hidden = false;
-      prompt.focus({ preventScroll: true });
+      name.focus({ preventScroll: true });
     },
     close({ refocus = true } = {}) {
       if (el.hidden) return false;
