@@ -2,13 +2,25 @@
 // other's way, and step back when they are far off, behind the hole, or not the subject.
 import { STATUS_WORDS } from './palette.js';
 
-// How much a label says: all of it, the name alone, or the name cut short when it is that or no label at all.
+// How much a label says: all of it (name, folder, activity), the name alone, or the name cut short when it is that or no label at all.
 const FULL = 0, SLIM = 1, TINY = 2;
 const TINY_WIDTH = 128; // as .is-tiny in space.css
 const GAP = 6;          // free space kept around every label
 const HOLD = 14;        // decisions a label stands by its side for; after that it may drift back to a better one
 const SETTLE = 0.11;    // seconds between layout decisions; positions follow every frame
 const PLACES = ['below', 'above', 'right', 'left', 'low', 'high'];
+
+const folderName = (cwd) => String(cwd ?? '').split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+
+function folderIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 12 12');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M1.2 9.6V2.6h3.3l1.2 1.5h5.1v5.5z');
+  svg.append(path);
+  return svg;
+}
 
 export class Labels {
   constructor(container, { onSelect, onCore, onHover }) {
@@ -49,10 +61,15 @@ export class Labels {
     name.append(mark, text);
     const activity = document.createElement('span');
     activity.className = 'space-label-activity';
-    button.append(name, activity);
+    const folder = document.createElement('span');
+    folder.className = 'space-label-folder';
+    const where = document.createElement('span');
+    where.className = 'space-label-text';
+    folder.append(folderIcon(), where);
+    button.append(name, folder, activity);
     const label = {
-      id: agent.id, button, text, activity,
-      name: null, doing: null, status: null,
+      id: agent.id, button, text, activity, folder, where,
+      name: null, doing: null, status: null, cwd: null,
       x: 0, y: 0, reach: 0, depth: 0, strength: 1, // set by the scene every frame
       shown: false, urgent: false, subject: false, aside: false, tight: false,
       fullWidth: 0, fullHeight: 0, slimWidth: 0, slimHeight: 0, stale: true,
@@ -71,16 +88,23 @@ export class Labels {
   /** Puts an agent's words into its label. Cheap when nothing changed. */
   write(label, agent) {
     const doing = agent.activity || '';
-    if (label.name === agent.name && label.doing === doing && label.status === agent.status) return;
+    if (label.name === agent.name && label.doing === doing && label.status === agent.status && label.cwd === agent.cwd) return;
     if (label.name !== agent.name) label.text.textContent = agent.name;
     if (label.doing !== doing) label.activity.textContent = doing;
     if (label.status !== agent.status) label.button.dataset.status = agent.status;
+    const place = folderName(agent.cwd);
+    if (label.cwd !== agent.cwd) {
+      label.where.textContent = place;
+      label.folder.hidden = place === '';
+      label.button.title = agent.cwd ?? '';
+    }
+    label.cwd = agent.cwd;
     label.name = agent.name;
     label.doing = doing;
     label.status = agent.status;
     label.urgent = agent.status === 'needs';
     label.stale = true;
-    label.button.setAttribute('aria-label', [agent.name, STATUS_WORDS[agent.status] ?? agent.status, doing].filter(Boolean).join(', '));
+    label.button.setAttribute('aria-label', [agent.name, STATUS_WORDS[agent.status] ?? agent.status, doing, place && `folder ${place}`].filter(Boolean).join(', '));
   }
 
   remove(label) {
@@ -123,7 +147,7 @@ export class Labels {
       label.fullWidth = label.button.offsetWidth;
       label.fullHeight = label.button.offsetHeight;
       label.slimWidth = Math.min(label.fullWidth, label.text.parentElement.offsetWidth + 22);
-      label.slimHeight = label.doing ? label.fullHeight - label.activity.offsetHeight : label.fullHeight;
+      label.slimHeight = label.fullHeight - label.activity.offsetHeight - label.folder.offsetHeight;
       label.wasSize = FULL;
       label.stale = false;
     }
@@ -145,7 +169,7 @@ export class Labels {
       const last = label.slimWidth > TINY_WIDTH ? TINY : SLIM;
       const loyalty = label.fresh ? 0 : label.held < HOLD ? 1.6 : 0.3;
       let best = -1, bestCost = Infinity, bestSize = FULL;
-      for (let size = label.doing ? FULL : SLIM; size <= last && bestCost > (size === TINY ? 900 : 5); size++) {
+      for (let size = FULL; size <= last && bestCost > (size === TINY ? 900 : 5); size++) {
         for (let k = 0; k < PLACES.length; k++) {
           let cost = k * 0.5 + size * 4 - (k === label.place ? loyalty : 0);
           setBox(label, k, size);
