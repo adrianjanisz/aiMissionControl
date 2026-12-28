@@ -38,7 +38,7 @@ export function createDeletion({ bridge, id, onKeep, onStart, onFailed }) {
     const named = () => h('span', { class: 'delete-folder', title: it.folder }, baseName(it.folder));
     const all = 'The chat and what Claude remembers of it are deleted.';
     const lines = [];
-    if (it?.claude) lines.push(h('p', { class: 'delete-line' }, 'It is the same chat as in the Claude app, so it is gone there too. To only take it off the map, choose Hide from map instead.'));
+    if (it?.claude) lines.push(h('p', { class: 'delete-line' }, 'It is the same chat as in the Claude app. Its messages are gone there too, but the app may still list it. To only take it off the map, choose Hide from map instead.'));
     if (!it) lines.push(h('p', { class: 'delete-line' }, 'Its folder could not be checked, so the folder stays. Only the chat is deleted, with what Claude remembers of it.'));
     else if (!it.made) lines.push(h('p', { class: 'delete-line' }, 'Your folder ', named(), ' stays. Only the chat is deleted, with what Claude remembers of it.'));
     else if (it.shared) lines.push(h('p', { class: 'delete-line' }, all), h('p', { class: 'delete-line' }, 'The folder ', named(), ' stays because another agent uses it.'));
