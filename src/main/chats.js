@@ -113,20 +113,31 @@ export class ClaudeChats {
     });
   }
 
-  /** Calls onChats when a chat may have changed and onOpen when one may have been opened, closed or put to work. */
+  /**
+   * Calls onChats when a chat may have changed and onOpen when one may have been opened, closed or put to work.
+   * look() asks again by hand, for when Claude Code had no folder to watch yet.
+   */
   follow({ onChats, onOpen }) {
-    const watchers = [];
-    for (const [folder, run] of [['projects', paced(onChats)], ['sessions', paced(onOpen)]]) {
-      run();
-      try {
-        const watcher = watch(path.join(this.#home, folder), { recursive: true }, () => run());
-        watcher.on('error', () => watcher.close());
-        watchers.push(watcher);
-      } catch {
-        // Claude Code has not been used here yet. The next look is when the window gets the focus.
+    const runs = { projects: paced(onChats), sessions: paced(onOpen) };
+    const watchers = new Map();
+    const look = () => {
+      for (const [folder, run] of Object.entries(runs)) {
+        run();
+        if (watchers.has(folder)) continue;
+        try {
+          const watcher = watch(path.join(this.#home, folder), { recursive: true }, () => run());
+          watchers.set(folder, watcher);
+          watcher.on('error', () => {
+            watcher.close();
+            watchers.delete(folder);
+          });
+        } catch {
+          // Claude Code has not been used here yet.
+        }
       }
-    }
-    return () => watchers.forEach((watcher) => watcher.close());
+    };
+    look();
+    return { look, stop: () => watchers.forEach((watcher) => watcher.close()) };
   }
 }
 

@@ -35,7 +35,9 @@ function syncSpace() {
 
 store.subscribe((change) => {
   if (change.type === 'agent' || change.type === 'removed') syncSpace();
-  if (change.type === 'select') space.focus(change.id);
+  if (change.type !== 'select') return;
+  space.focus(change.id);
+  bridge.watch(change.id).catch(() => {}); // the panel says so itself when a chat cannot be read
 });
 
 // Clicking a notification opens the agent it was about.

@@ -1,0 +1,179 @@
+// Chats that other Claude windows also use.
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { Engine } from '../src/main/engine.js';
+import { Saves } from '../src/main/saves.js';
+import { fakeClaude, ok, says, tick } from './fakes.js';
+
+const folder = mkdtempSync(path.join(tmpdir(), 'eh-shared-'));
+const DAY = 86_400_000;
+
+/** Stands in for the chats Claude Code keeps. The test plays the Claude app. */
+function fakeChats() {
+  const saved = new Map(); // id -> { chat, rows }
+  const chats = {
+    reads: 0, renamed: [],
+    list: () => [...saved.values()].map(({ chat }) => ({ ...chat })),
+    changedAt: async (id) => saved.get(id)?.chat.updatedAt ?? 0,
+    read: async (id) => { chats.reads++; return structuredClone(saved.get(id).rows); },
+    rename: async (id, title) => { chats.renamed.push([id, title]); saved.get(id).chat.title = title; },
+    /** Somebody writes in a chat outside this app. */
+    write(id, type, content, time = Date.now() + 5) {
+      const entry = saved.get(id);
+      entry.rows.push({ type, uuid: `${id}-${entry.rows.length}`, message: { content }, parent_tool_use_id: null, timestamp: new Date(time).toISOString() });
+      entry.chat.updatedAt = time;
+    },
+    add(id, title, extra = {}) {
+      saved.set(id, { chat: { id, title, cwd: folder, createdAt: 1, updatedAt: 1, archived: false, byPerson: true, ...extra }, rows: [] });
+      chats.write(id, 'user', 'Build the slip app', Date.now() - DAY);
+      chats.write(id, 'assistant', [{ type: 'text', text: 'Built.' }], Date.now() - DAY + 1000);
+    },
+    change: (id, changes) => Object.assign(saved.get(id).chat, changes),
+    lose: (id) => saved.delete(id),
+  };
+  return chats;
+}
+
+function setup({ dir = mkdtempSync(path.join(tmpdir(), 'eh-test-')), chats = fakeChats(), ...rest } = {}) {
+  const claude = fakeClaude();
+  const engine = new Engine({ query: claude.query, saves: new Saves(dir), makeFolder: async () => folder, chats, ...rest });
+  const events = [];
+  engine.on('event', (event) => events.push(structuredClone(event)));
+  const names = () => engine.list().map((agent) => agent.name);
+  const texts = (id) => engine.transcript(id).map((item) => item.text ?? item.title);
+  return { ...claude, engine, events, chats, dir, names, texts };
+}
+
+test('chats from the Claude app get a planet, and their history is read when one is opened', async () => {
+  const { engine, chats, names, texts, events } = setup();
+  chats.add('a', 'Slip app');
+  chats.add('b', 'Started by a program', { byPerson: false });
+  chats.add('c', 'Archived', { archived: true });
+  await engine.syncChats(chats.list());
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['Slip app']);
+  assert.equal(events.length, 1); // looking again changes nothing
+  assert.equal(chats.reads, 0);
+  await engine.watch('a');
+  assert.deepEqual(texts('a'), ['Build the slip app', 'Built.']);
+  assert.equal(events.length, 1); // the page asks for the history itself
+  engine.shutdown();
+});
+
+test('a chat goes on here as the same chat, after asking about its folder settings once', async () => {
+  let asked = 0;
+  const { engine, chats, runs, texts } = setup({ trustFolder: async () => { asked++; return true; } });
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  await Promise.all([engine.send('a', 'Add a button'), engine.send('a', 'A blue one')]);
+  await tick();
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].options.resume, 'a');
+  assert.deepEqual(runs[0].options.settingSources, ['user', 'project', 'local']);
+  assert.deepEqual(runs[0].received, ['Add a button', 'A blue one']);
+  assert.deepEqual(texts('a'), ['Build the slip app', 'Built.', 'Add a button', 'A blue one']);
+  runs[0].say({ ...ok, session_id: 'a' });
+  await tick();
+  await engine.send('a', 'Thanks');
+  assert.equal(asked, 1);
+  assert.equal(runs.length, 1);
+  engine.shutdown();
+});
+
+test('what is said in the Claude app shows up here, and the next message builds on it', async () => {
+  const { engine, chats, runs, texts, events } = setup();
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  await engine.watch('a');
+  await engine.send('a', 'Add a button');
+  runs[0].say({ ...says('m1', { type: 'text', text: 'Added.' }), session_id: 'a' });
+  runs[0].say({ ...ok, session_id: 'a' });
+  await tick();
+  // What our own process saved must not appear twice.
+  chats.write('a', 'user', 'Add a button', Date.now() - 50);
+  chats.write('a', 'assistant', [{ type: 'text', text: 'Added.' }], Date.now() - 40);
+  await engine.syncChats(chats.list());
+  assert.deepEqual(texts('a'), ['Build the slip app', 'Built.', 'Add a button', 'Added.']);
+  assert.equal(runs[0].closed, false);
+
+  await tick(20);
+  chats.write('a', 'user', 'Make it red', Date.now());
+  events.length = 0;
+  await engine.syncChats(chats.list());
+  assert.deepEqual(texts('a').slice(-1), ['Make it red']);
+  assert.deepEqual(events.filter((event) => event.type === 'item').map((event) => event.item.text), ['Make it red']);
+  assert.equal(runs[0].closed, true); // that process has not heard of red
+  await engine.send('a', 'And round');
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].options.resume, 'a');
+  engine.shutdown();
+});
+
+test('a message sent before the folder watcher noticed still builds on the newest chat', async () => {
+  const { engine, chats, texts } = setup();
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  await engine.watch('a');
+  chats.write('a', 'user', 'Make it red');
+  await engine.send('a', 'And round');
+  assert.deepEqual(texts('a').slice(-2), ['Make it red', 'And round']);
+  engine.shutdown();
+});
+
+test('names follow the Claude app, but a name given here stays', async () => {
+  const { engine, chats, names } = setup();
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  chats.change('a', { title: 'Parlay slips' });
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['Parlay slips']);
+  engine.rename('a', 'My slips');
+  assert.deepEqual(chats.renamed, [['a', 'My slips']]);
+  chats.change('a', { title: 'Parlay slips' }); // the Claude app writes its own name back
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['My slips']);
+  chats.change('a', { title: 'Named there on purpose' });
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['Named there on purpose']);
+  engine.shutdown();
+});
+
+test('a chat deleted or archived in the Claude app leaves the map', async () => {
+  const { engine, chats, names, events } = setup();
+  chats.add('a', 'One');
+  chats.add('b', 'Two');
+  await engine.syncChats(chats.list());
+  chats.lose('a');
+  chats.change('b', { archived: true });
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), []);
+  assert.deepEqual(events.filter((event) => event.type === 'removed').map((event) => event.id), ['a', 'b']);
+  chats.change('b', { archived: false });
+  await engine.syncChats(chats.list());
+  assert.deepEqual(names(), ['Two']);
+  engine.shutdown();
+});
+
+test('chats made here are left alone, and an imported one is not copied to disk', async () => {
+  const chats = fakeChats();
+  const first = setup({ chats });
+  const { id } = await first.engine.create({ name: 'Mine', prompt: 'Go' });
+  chats.add('a', 'Slip app');
+  await first.engine.syncChats(chats.list());
+  await first.engine.watch('a');
+  first.runs[0].say({ ...ok, session_id: 'own-1' });
+  await tick();
+  first.engine.shutdown();
+
+  const again = setup({ chats, dir: first.dir });
+  assert.equal(new Saves(first.dir).release('a'), null);
+  await again.engine.syncChats(chats.list());
+  assert.deepEqual(again.names(), ['Mine', 'Slip app']);
+  assert.deepEqual(again.texts(id), ['Go']);
+  await again.engine.watch('a');
+  assert.deepEqual(again.texts('a'), ['Build the slip app', 'Built.']);
+  again.engine.shutdown();
+});

@@ -1,8 +1,10 @@
 // Runs the agents. Each one is a long-lived Claude Code conversation in its own folder.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
 import { isInside } from './deleting.js';
 import { clip, describeTool, requestDetail, resultText } from './describe.js';
+import { itemsFromRows, lastTime, rowsAfter } from './history.js';
 import { nameFromPrompt } from './naming.js';
 
 export const MODES = ['default', 'acceptEdits', 'plan'];
@@ -52,10 +54,12 @@ export class Engine extends EventEmitter {
   #renameFolder;
   #trustFolder;
   #disk;
+  #chats;
   #options;
   #idleClose;
   #closingTime;
   #models = ONLY_DEFAULT;
+  #watched = null; // id of the agent on screen
 
   /**
    * query        the SDK's query(), or a stand-in for tests
@@ -64,11 +68,12 @@ export class Engine extends EventEmitter {
    * renameFolder (folder, name) => where the folder is now. Only called before Claude has worked in it
    * trustFolder  (cwd) => may this folder's own Claude settings be used?
    * disk         what deleting may do: { isOwn(folder), count(folder), claudeFiles(sessions, folderGone), trash(path) }
+   * chats        the chats Claude Code keeps on this PC, see chats.js
    * options      passed on to every query (env, executable)
    *
    * Emits 'event' with the events in docs/CONTRACT.md, and 'signed-out'.
    */
-  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
+  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
     this.#query = query;
     this.#saves = saves;
@@ -76,6 +81,7 @@ export class Engine extends EventEmitter {
     this.#renameFolder = renameFolder;
     this.#trustFolder = trustFolder;
     this.#disk = disk;
+    this.#chats = chats;
     this.#options = options;
     this.#idleClose = idleClose;
     this.#closingTime = closingTime;
@@ -84,9 +90,23 @@ export class Engine extends EventEmitter {
 
   // ---- What the window can ask for ----
 
-  list = () => [...this.#agents.values()].map((agent) => this.#view(agent));
+  list = () => [...this.#agents.values()].filter((agent) => !isAway(agent)).map((agent) => this.#view(agent));
 
   transcript = (id) => this.#items(this.#get(id));
+
+  /** The agent on screen, or null. Its chat is kept up to date with what happens to it elsewhere. */
+  async watch(id) {
+    this.#watched = id;
+    if (id === null) return;
+    const agent = this.#get(id);
+    try {
+      await this.#catchUp(agent);
+    } catch (error) {
+      // What is already on the page stays there.
+      if (agent.imported && !agent.loaded) throw error;
+      console.error(`Could not read a chat: ${error.message}`);
+    }
+  }
 
   models = () => this.#models;
 
@@ -112,7 +132,7 @@ export class Engine extends EventEmitter {
     const now = Date.now();
     const agent = this.#blank({
       id: randomUUID(), name: title, unnamed: !known, cwd: folder, made: !cwd, mode, model, effort, trusted,
-      createdAt: now, updatedAt: now, turns: 0, sessionId: '', sessions: [],
+      createdAt: now, updatedAt: now, turns: 0, sessionId: '', sessions: [], syncedAt: now,
     });
     agent.items = [];
     this.#agents.set(agent.id, agent);
@@ -120,14 +140,21 @@ export class Engine extends EventEmitter {
     if (sharing) {
       this.#note(agent, 'info', `"${sharing.name}" works in this folder too. They can overwrite each other's changes.`);
     }
-    if (text) this.send(agent.id, text);
+    if (text) await this.send(agent.id, text);
     return this.#view(agent);
   }
 
-  send(id, text) {
+  async send(id, text) {
     const agent = this.#get(id);
     const message = String(text).trim();
     if (!message) return;
+    if (agent.shared && agent.state !== 'working') {
+      agent.claiming ??= this.#claim(agent).finally(() => {
+        agent.claiming = null;
+      });
+      await agent.claiming;
+      this.#get(id); // it may have gone in the meantime
+    }
     if (agent.leaving) throw new Error('This chat is being deleted.');
     if (agent.unnamed) this.#nameAfter(agent, message);
     this.#put(agent, { id: randomUUID(), kind: 'user', text: message, at: Date.now() });
@@ -135,6 +162,17 @@ export class Engine extends EventEmitter {
     agent.live ??= this.#start(agent);
     agent.live.input.push(message);
     if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
+  }
+
+  /** Before a chat that other Claude windows also use goes on here. */
+  async #claim(agent) {
+    if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
+    if (agent.trusted === null) {
+      agent.trusted = await this.#trustFolder(agent.cwd);
+      this.#saves.saveAgents(this.#saved);
+    }
+    agent.changedAt = await this.#chats.changedAt(agent.sessionId, agent.cwd);
+    await this.#catchUp(agent);
   }
 
   #nameAfter(agent, message) {
@@ -172,7 +210,16 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const title = clip(String(name).replace(/\s+/g, ' ').trim(), 60);
     if (title) Object.assign(agent, { name: title, unnamed: false });
+    if (title && agent.shared) this.#retitle(agent);
     this.#changed(agent);
+  }
+
+  /** Gives the saved chat the agent's name. The Claude app can put its own name back, so that one is ignored from now on. */
+  #retitle(agent) {
+    if (agent.title === agent.name) return;
+    agent.oldTitle = agent.title;
+    agent.title = agent.name;
+    this.#chats.rename(agent.sessionId, agent.name, agent.cwd).catch((error) => console.error(`Could not rename a chat: ${error.message}`));
   }
 
   async setMode(id, mode) {
@@ -267,6 +314,87 @@ export class Engine extends EventEmitter {
     this.#saves.flush();
   }
 
+  // ---- Chats from other Claude windows ----
+
+  /** `chats` is everything Claude Code has saved, see chats.js. New ones get a place on the map and lost ones leave it. */
+  syncChats(chats) {
+    const owners = new Map();
+    for (const agent of this.#agents.values()) for (const id of agent.sessions) owners.set(id, agent);
+    const saved = new Set(chats.map((chat) => chat.id));
+
+    for (const agent of [...this.#agents.values()]) {
+      if (!agent.imported || agent.live || agent.leaving || agent.claiming || agent.sessions.some((id) => saved.has(id))) continue;
+      this.#agents.delete(agent.id);
+      this.#saves.saveAgents(this.#saved);
+      this.emit('event', { type: 'removed', id: agent.id });
+    }
+    for (const chat of chats) {
+      const agent = owners.get(chat.id);
+      if (!agent && chat.byPerson && !chat.archived) this.#import(chat);
+      else if (agent?.sessionId === chat.id) this.#follow(agent, chat);
+    }
+    const watched = this.#agents.get(this.#watched);
+    return watched ? this.watch(watched.id) : Promise.resolve();
+  }
+
+  #import(chat) {
+    const name = clip(chat.title.replace(/\s+/g, ' ').trim(), 60) || 'Claude chat';
+    const agent = this.#blank({
+      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default', model: '', effort: '',
+      trusted: null, // asked when it is first used here
+      createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [chat.id],
+      imported: true, shared: true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
+    });
+    this.#agents.set(agent.id, agent);
+    this.#changed(agent, chat.updatedAt);
+  }
+
+  #follow(agent, chat) {
+    agent.changedAt = Math.max(agent.changedAt, chat.updatedAt);
+    if (!agent.shared) return;
+    if (agent.imported && chat.archived !== agent.archived) {
+      agent.archived = chat.archived;
+      if (chat.archived) this.emit('event', { type: 'removed', id: agent.id });
+      this.#changed(agent, chat.updatedAt);
+    }
+    if (!chat.title || chat.title === agent.title || chat.title === agent.oldTitle) return;
+    Object.assign(agent, { title: chat.title, oldTitle: '', name: clip(chat.title.replace(/\s+/g, ' ').trim(), 60), unnamed: false });
+    this.#changed(agent, chat.updatedAt);
+  }
+
+  /** Adds what was said in this chat elsewhere since it was last read here. */
+  #catchUp(agent) {
+    agent.reading ??= this.#read(agent).finally(() => {
+      agent.reading = null;
+    });
+    return agent.reading;
+  }
+
+  async #read(agent) {
+    // While it works here, everything comes in by itself.
+    if (!agent.shared || !this.#chats || agent.state === 'working') return;
+    const whole = agent.imported && !agent.loaded;
+    if (!whole && agent.changedAt <= agent.readAt) return;
+    const from = agent.changedAt;
+    const rows = await this.#chats.read(agent.sessionId, agent.cwd);
+    if (agent.state === 'working') return;
+    agent.readAt = from;
+    const news = whole ? rows : rowsAfter(rows, agent.syncedAt);
+    if (!news.length && !whole) return;
+    const options = { cwd: agent.cwd, whole };
+    if (whole) {
+      agent.items = [...itemsFromRows(news, options), ...this.#items(agent)];
+      agent.loaded = true;
+    } else {
+      const shown = this.#items(agent);
+      for (const item of itemsFromRows(news, { ...options, known: (id) => shown.findLast((other) => other.id === id) })) this.#put(agent, item);
+      // The process that is open here has not heard any of this, so the next message starts a new one.
+      this.#close(agent);
+    }
+    agent.syncedAt = Math.max(agent.syncedAt, lastTime(news));
+    this.#saves.saveAgents(this.#saved);
+  }
+
   // ---- Models ----
 
   #model(value) {
@@ -295,7 +423,11 @@ export class Engine extends EventEmitter {
 
   #blank(saved) {
     return {
-      ...saved,
+      imported: false, // it came from another Claude window
+      shared: false, // other Claude windows can have it open
+      archived: false,
+      title: '', // the saved chat's own name, and the one it had before it was renamed here
+      oldTitle: '',
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
       activity: '',
       items: null, // read from disk when first needed
@@ -304,6 +436,12 @@ export class Engine extends EventEmitter {
       live: null, // the running query
       idleTimer: null,
       leaving: null, // set while it is being deleted
+      claiming: null, // set while it is made ready to go on here
+      reading: null, // set while its chat is being read
+      loaded: false, // an imported chat has been read in full
+      readAt: 0, // what changedAt was when the chat was last read
+      changedAt: 0, // when the saved chat last changed
+      ...saved,
     };
   }
 
@@ -317,12 +455,18 @@ export class Engine extends EventEmitter {
       made: saved.made === true,
       model: saved.model ?? '',
       effort: EFFORTS.includes(saved.effort) ? saved.effort : '',
-      trusted: saved.trusted === true,
+      trusted: saved.trusted ?? (saved.imported ? null : false),
       createdAt: saved.createdAt,
       updatedAt: saved.updatedAt,
       turns: saved.turns ?? 0,
       sessionId: saved.sessionId ?? '',
       sessions: saved.sessions ?? [saved.sessionId].filter(Boolean),
+      imported: saved.imported === true,
+      shared: saved.shared === true,
+      title: saved.title ?? '',
+      oldTitle: saved.oldTitle ?? '',
+      // Everything up to then is already in the transcript. An imported one has none until it is read.
+      syncedAt: saved.imported ? 0 : (saved.syncedAt ?? saved.updatedAt ?? 0),
     });
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
@@ -349,6 +493,11 @@ export class Engine extends EventEmitter {
       turns: agent.turns,
       sessionId: agent.sessionId,
       sessions: agent.sessions,
+      imported: agent.imported,
+      shared: agent.shared,
+      title: agent.title,
+      oldTitle: agent.oldTitle,
+      syncedAt: agent.syncedAt,
       state: agent.state,
     }));
 
@@ -372,11 +521,11 @@ export class Engine extends EventEmitter {
     };
   }
 
-  #changed(agent) {
+  #changed(agent, at = Date.now()) {
     if (this.#agents.get(agent.id) !== agent) return;
-    agent.updatedAt = Date.now();
+    agent.updatedAt = at;
     this.#saves.saveAgents(this.#saved);
-    this.emit('event', { type: 'agent', agent: this.#view(agent) });
+    if (!isAway(agent)) this.emit('event', { type: 'agent', agent: this.#view(agent) });
   }
 
   #set(agent, changes) {
@@ -386,6 +535,7 @@ export class Engine extends EventEmitter {
   }
 
   #items(agent) {
+    if (agent.imported) return (agent.items ??= []); // Claude keeps these, see #read
     agent.items ??= this.#saves.loadItems(agent.id).map((item) => {
       // Nothing can still be running in a transcript that was read from disk.
       if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'error' };
@@ -401,8 +551,12 @@ export class Engine extends EventEmitter {
     const at = items.findLastIndex((other) => other.id === item.id);
     if (at < 0) items.push(item);
     else items[at] = item;
-    this.#saves.saveItems(agent.id, () => items);
+    this.#keepItems(agent);
     this.emit('event', { type: 'item', id: agent.id, item });
+  }
+
+  #keepItems(agent) {
+    if (!agent.imported) this.#saves.saveItems(agent.id, () => this.#items(agent));
   }
 
   #note(agent, tone, text) {
@@ -547,6 +701,7 @@ export class Engine extends EventEmitter {
   // ---- Messages from Claude ----
 
   #receive(agent, live, message) {
+    agent.syncedAt = Date.now(); // whatever Claude saves of this has already been shown
     if (message.session_id && !message.parent_tool_use_id && message.session_id !== agent.sessionId) {
       agent.sessionId = message.session_id;
       if (!agent.sessions.includes(message.session_id)) agent.sessions.push(message.session_id);
@@ -610,7 +765,7 @@ export class Engine extends EventEmitter {
       const { item } = live.text;
       if (!item.text) this.#put(agent, item);
       item.text += event.delta.text;
-      this.#saves.saveItems(agent.id, () => this.#items(agent));
+      this.#keepItems(agent);
       this.emit('event', { type: 'delta', id: agent.id, itemId: item.id, text: event.delta.text });
     } else if (event.type === 'content_block_stop') {
       this.#settleText(agent, live);
@@ -698,6 +853,9 @@ export class Engine extends EventEmitter {
     agent.idleTimer.unref?.();
   }
 }
+
+/** Not on the map. */
+const isAway = (agent) => agent.archived;
 
 function permissionView(id, tool, input, context, cwd) {
   const { ask } = describeTool(tool, input, cwd);

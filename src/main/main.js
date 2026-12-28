@@ -1,7 +1,8 @@
-import { query } from '@anthropic-ai/claude-agent-sdk';
+import { getSessionInfo, getSessionMessages, listSessions, query, renameSession } from '@anthropic-ai/claude-agent-sdk';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { ClaudeChats } from './chats.js';
 import { Account, agentEnv, CLAUDE, listModels } from './claude.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
@@ -34,6 +35,7 @@ let engine = null;
 let account = null;
 let speech = null;
 let music = null;
+let following = null; // the chats of other Claude windows
 let quitting = false;
 
 const icon = (name) => nativeImage.createFromPath(path.join(ROOT, 'assets', name));
@@ -68,7 +70,11 @@ async function realFolder(value) {
 
 const calls = {
   list: () => engine.list(),
-  transcript: (id) => engine.transcript(text(id, 100)),
+  async transcript(id) {
+    await engine.watch(text(id, 100));
+    return engine.transcript(id);
+  },
+  watch: (id) => engine.watch(id === null ? null : text(id, 100)),
   create: async (request) =>
     engine.create({
       name: optional(request?.name, 200),
@@ -176,6 +182,12 @@ function startEngine() {
     );
   });
   speech = new Speech({ dir: speechDir(), onChange: (state) => tell({ type: 'speech', speech: state }) });
+  const chats = new ClaudeChats({
+    sdk: { getSessionInfo, getSessionMessages, listSessions, renameSession },
+    claude: CLAUDE,
+    env: agentEnv(),
+    home: claudeHome(),
+  });
   // Agents from before the new name keep their folders where they are, because Claude finds a chat by its folder.
   const [parent, oldParent] = [NAME, OLD_NAME].map((name) => path.join(app.getPath('documents'), name));
   engine = new Engine({
@@ -190,6 +202,7 @@ function startEngine() {
       claudeFiles: (sessions, folderGone) => claudeFiles(claudeHome(), sessions, folderGone),
       trash: (item) => trashPatiently((target) => shell.trashItem(target), item),
     },
+    chats,
     options: { env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE },
   });
 
@@ -206,6 +219,10 @@ function startEngine() {
     if (status === 'error') callOver(id, `${name} stopped`, 'Something went wrong.');
   });
   engine.on('signed-out', () => account.lost());
+  following = chats.follow({
+    onChats: async () => engine.syncChats(await chats.list()),
+    onOpen: async () => {},
+  });
   account.check();
 }
 
@@ -240,7 +257,10 @@ function createWindow() {
     },
   });
   win.once('ready-to-show', () => win.show());
-  win.on('focus', () => win.flashFrame(false));
+  win.on('focus', () => {
+    win.flashFrame(false);
+    following?.look();
+  });
   // Closed to the tray, it works on in silence. Minimised, the music goes on.
   win.on('hide', () => win.webContents.setAudioMuted(true));
   win.on('show', () => win.webContents.setAudioMuted(false));
@@ -290,6 +310,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', () => {
     account?.stop();
     speech?.cancel();
+    following?.stop();
     engine?.shutdown();
   });
   app.on('window-all-closed', () => app.quit());
