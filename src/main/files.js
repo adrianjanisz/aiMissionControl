@@ -1,0 +1,55 @@
+// Which files the page may load, and what it may run. No Electron in here, so it can be tested with plain Node.
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const RENDERER = path.join(ROOT, 'src', 'renderer');
+const MODULES = path.join(ROOT, 'node_modules');
+
+// Only these packages can be reached from the page.
+const VENDOR = {
+  three: path.join(MODULES, 'three'),
+  marked: path.join(MODULES, 'marked'),
+  dompurify: path.join(MODULES, 'dompurify'),
+  'martian-mono': path.join(MODULES, '@fontsource-variable', 'martian-mono'),
+  'hanken-grotesk': path.join(MODULES, '@fontsource-variable', 'hanken-grotesk'),
+};
+
+/** Maps a request path to a file on disk, or null when it falls outside the allowed folders. */
+export function resolveRequest(pathname) {
+  let clean;
+  try {
+    clean = decodeURIComponent(pathname).replace(/^\/+/, '');
+  } catch {
+    return null;
+  }
+  let base = RENDERER;
+  let rest = clean || 'index.html';
+  if (clean.startsWith('vendor/')) {
+    const [, name, ...tail] = clean.split('/');
+    if (!Object.hasOwn(VENDOR, name)) return null;
+    base = VENDOR[name];
+    rest = tail.join('/');
+  }
+  const file = path.resolve(base, rest);
+  return file.startsWith(base + path.sep) ? file : null;
+}
+
+// The import map has to be inline, so it is allowed by hash and every other inline script stays blocked.
+export function contentPolicy(html) {
+  const hashes = [...html.matchAll(/<script type="importmap">([\s\S]*?)<\/script>/g)].map(
+    ([, body]) => `'sha256-${createHash('sha256').update(body).digest('base64')}'`,
+  );
+  return [
+    "default-src 'none'",
+    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "worker-src 'self' blob:",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join('; ');
+}
