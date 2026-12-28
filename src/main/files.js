@@ -12,12 +12,17 @@ const VENDOR = {
   three: path.join(MODULES, 'three'),
   marked: path.join(MODULES, 'marked'),
   dompurify: path.join(MODULES, 'dompurify'),
+  transformers: path.join(MODULES, '@huggingface', 'transformers', 'dist'),
+  onnxruntime: path.join(MODULES, 'onnxruntime-web', 'dist'),
   'martian-mono': path.join(MODULES, '@fontsource-variable', 'martian-mono'),
   'hanken-grotesk': path.join(MODULES, '@fontsource-variable', 'hanken-grotesk'),
 };
 
-/** Maps a request path to a file on disk, or null when it falls outside the allowed folders. */
-export function resolveRequest(pathname) {
+/**
+ * Maps a request path to a file on disk, or null when it falls outside the allowed folders.
+ * speechDir is where the downloaded speech model lives. The page reads it from /speech/.
+ */
+export function resolveRequest(pathname, speechDir = '') {
   let clean;
   try {
     clean = decodeURIComponent(pathname).replace(/^\/+/, '');
@@ -31,6 +36,10 @@ export function resolveRequest(pathname) {
     if (!Object.hasOwn(VENDOR, name)) return null;
     base = VENDOR[name];
     rest = tail.join('/');
+  } else if (clean.startsWith('speech/')) {
+    if (!speechDir) return null;
+    base = path.resolve(speechDir);
+    rest = clean.slice('speech/'.length);
   }
   const file = path.resolve(base, rest);
   return file.startsWith(base + path.sep) ? file : null;
@@ -43,7 +52,7 @@ export function contentPolicy(html) {
   );
   return [
     "default-src 'none'",
-    `script-src 'self' ${hashes.join(' ')}`.trim(),
+    `script-src 'self' 'wasm-unsafe-eval' ${hashes.join(' ')}`.trim(), // wasm runs the speech model
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",

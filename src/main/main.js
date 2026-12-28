@@ -2,12 +2,14 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { Account, agentEnv, CLAUDE } from './claude.js';
+import { Account, agentEnv, CLAUDE, listModels } from './claude.js';
+import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
 import { folderSettings, makeFolder } from './folders.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { Saves } from './saves.js';
+import { Speech } from './speech.js';
 
 export const APP_ID = 'EventHorizon.AgentMap';
 
@@ -24,6 +26,7 @@ let win = null;
 let tray = null;
 let engine = null;
 let account = null;
+let speech = null;
 let quitting = false;
 
 const icon = (name) => nativeImage.createFromPath(path.join(ROOT, 'assets', name));
@@ -66,6 +69,7 @@ const calls = {
       cwd: await realFolder(request?.cwd),
       mode: optional(request?.mode, 40) || 'default',
       model: optional(request?.model, 100),
+      effort: optional(request?.effort, 20),
     }),
   send: (id, message) => engine.send(text(id, 100), text(message, 200_000)),
   interrupt: (id) => engine.interrupt(text(id, 100)),
@@ -73,7 +77,11 @@ const calls = {
   rename: (id, name) => engine.rename(text(id, 100), text(name, 200)),
   setMode: (id, mode) => engine.setMode(text(id, 100), text(mode, 40)),
   markSeen: (id) => engine.markSeen(text(id, 100)),
-  remove: (id) => engine.remove(text(id, 100)),
+  models: () => engine.models(),
+  setModel: (id, model) => engine.setModel(text(id, 100), text(model, 100)),
+  setEffort: (id, effort) => engine.setEffort(text(id, 100), text(effort, 20)),
+  removal: (id) => engine.removal(text(id, 100)),
+  remove: (id, choice) => engine.remove(text(id, 100), { folder: choice?.folder === true }),
   async pickFolder() {
     const { filePaths } = await dialog.showOpenDialog(win, {
       title: 'Choose a folder for this agent',
@@ -92,6 +100,9 @@ const calls = {
   },
   auth: () => account.current,
   signIn: () => account.signIn(),
+  speech: () => speech.current,
+  speechDownload: () => void speech.download(),
+  speechCancel: () => speech.cancel(),
 };
 
 ipcMain.handle('call', async (event, method, args) => {
@@ -124,13 +135,36 @@ async function trustFolder(cwd) {
   return response === 0;
 }
 
+const speechDir = () => path.join(app.getPath('userData'), 'speech');
+
 function startEngine() {
-  account = new Account((auth) => tell({ type: 'auth', auth }));
+  let asked = false;
+  account = new Account((auth) => {
+    tell({ type: 'auth', auth });
+    if (auth.state === 'out') asked = false;
+    if (auth.state !== 'in' || asked) return;
+    asked = true;
+    listModels(query, app.getPath('userData')).then(
+      (models) => engine.setModels(models),
+      (error) => {
+        asked = false;
+        console.error(`Could not list the models: ${error.message}`);
+      },
+    );
+  });
+  speech = new Speech({ dir: speechDir(), onChange: (state) => tell({ type: 'speech', speech: state }) });
+  const parent = path.join(app.getPath('documents'), 'Event Horizon');
   engine = new Engine({
     query,
     saves: new Saves(path.join(app.getPath('userData'), 'agents')),
-    makeFolder: (name) => makeFolder(path.join(app.getPath('documents'), 'Event Horizon'), name),
+    makeFolder: (name) => makeFolder(parent, name),
     trustFolder,
+    disk: {
+      isOwn: (folder) => isOwnFolder(parent, folder),
+      count: countFiles,
+      claudeFiles: (sessions, folderGone) => claudeFiles(claudeHome(), sessions, folderGone),
+      trash: (item) => trashPatiently((target) => shell.trashItem(target), item),
+    },
     options: { env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE },
   });
 
@@ -227,17 +261,24 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.on('will-quit', () => {
     account?.stop();
+    speech?.cancel();
     engine?.shutdown();
   });
   app.on('window-all-closed', () => app.quit());
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    // The page may put text on the clipboard (the Copy buttons) and nothing else.
-    const allowed = (permission) => permission === 'clipboard-sanitized-write';
-    session.defaultSession.setPermissionRequestHandler((_contents, permission, answer) => answer(allowed(permission)));
-    session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed(permission));
-    serveApp();
+    // The page may copy text (the Copy buttons) and listen to the microphone (dictation), and nothing else.
+    const allowed = (contents, permission, kinds) =>
+      contents === win?.webContents &&
+      (permission === 'clipboard-sanitized-write' || (permission === 'media' && kinds.length > 0 && kinds.every((kind) => kind === 'audio')));
+    session.defaultSession.setPermissionRequestHandler((contents, permission, answer, details) =>
+      answer(allowed(contents, permission, details.mediaTypes ?? [])),
+    );
+    session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+      allowed(contents, permission, [details.mediaType].filter(Boolean)),
+    );
+    serveApp({ speechDir: speechDir() });
     if (!DEMO) startEngine();
     createWindow();
     createTray();

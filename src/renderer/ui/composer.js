@@ -1,17 +1,25 @@
 // The message box. Each agent keeps its own unsent draft.
+import { createDictation } from './dictation.js';
 import { button, explain, h, icon } from './dom.js';
 
-export function createComposer({ onSend, onStop, blocked }) {
+export function createComposer({ bridge, onSend, onStop, blocked }) {
   const input = h('textarea', { class: 'compose-input', rows: 1, 'aria-label': 'Message', 'aria-describedby': 'compose-hint compose-error' });
   const hint = h('span', { class: 'compose-hint', id: 'compose-hint' });
   const stop = button({ class: 'btn compose-stop', hidden: true }, icon('stop'), 'Stop');
   const send = h('button', { type: 'submit', class: 'btn primary compose-send', 'aria-label': 'Send', title: 'Send (Enter)' }, icon('send'));
   const error = h('p', { class: 'problem', id: 'compose-error', role: 'alert', hidden: true });
+  const dictation = createDictation({
+    bridge,
+    input,
+    owner: () => id,
+    deliver: (agentId, change) => setDraft(agentId, change(drafts.get(agentId) ?? '')),
+    onChange: () => draw(),
+  });
   const el = h(
     'form',
     { class: 'compose' },
     error,
-    h('div', { class: 'compose-box' }, input, h('div', { class: 'compose-row' }, hint, stop, send)),
+    h('div', { class: 'compose-box' }, input, h('div', { class: 'compose-row' }, hint, stop, dictation.el, send)),
   );
 
   const drafts = new Map(); // agent id -> text
@@ -23,7 +31,8 @@ export function createComposer({ onSend, onStop, blocked }) {
     const problem = problems.get(id) ?? '';
     error.hidden = problem === '';
     error.textContent = problem;
-    send.disabled = input.value.trim() === '';
+    // Not while speaking: the message would go without what is being said.
+    send.disabled = dictation.active || input.value.trim() === '';
   }
 
   function setDraft(agentId, text) {
@@ -34,7 +43,7 @@ export function createComposer({ onSend, onStop, blocked }) {
 
   async function submit() {
     const text = input.value.trim();
-    if (!text || id === null) return;
+    if (!text || id === null || dictation.active) return;
     const to = id;
     if (blocked()) {
       problems.set(to, 'Sign in to Claude first. Your message stays here.');
@@ -90,12 +99,14 @@ export function createComposer({ onSend, onStop, blocked }) {
     el,
     input,
     /** True while someone is in the middle of writing, so nothing should take the focus away. */
-    isBusy: () => document.activeElement === input && (input.value !== '' || performance.now() - typedAt < 1500),
+    isBusy: () => dictation.active || (document.activeElement === input && (input.value !== '' || performance.now() - typedAt < 1500)),
     forget(agentId) {
+      dictation.cancel(agentId);
       drafts.delete(agentId);
       problems.delete(agentId);
     },
     setAgent(agentId) {
+      dictation.leave();
       id = agentId;
       input.value = drafts.get(agentId) ?? '';
       draw();

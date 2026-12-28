@@ -3,7 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const METHODS = [
   'list', 'transcript', 'create', 'send', 'interrupt', 'respond', 'rename', 'setMode', 'markSeen', 'remove',
-  'pickFolder', 'openFolder', 'openLink', 'auth', 'signIn',
+  'models', 'setModel', 'setEffort', 'removal', 'pickFolder', 'openFolder', 'openLink', 'auth', 'signIn',
+  'speech', 'speechDownload', 'speechCancel',
 ];
 
 // `npm run demo` leaves the bridge out, and the page falls back to its fake agents.

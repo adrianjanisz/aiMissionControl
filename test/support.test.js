@@ -20,10 +20,19 @@ test('the page can only load its own files and the listed packages', () => {
   }
 });
 
+test('the speech model is only served from its own folder', () => {
+  assert.equal(resolveRequest('/speech/config.json'), null);
+  const dir = path.join(tmpdir(), 'eh-speech');
+  assert.equal(resolveRequest('/speech/onnx/a.onnx', dir), path.join(dir, 'onnx', 'a.onnx'));
+  assert.equal(resolveRequest('/speech/../agents/agents.json', dir), null);
+  assert.equal(resolveRequest('/speech/..%5cagents%5cagents.json', dir), null);
+});
+
 test('only the import map is allowed inline', () => {
   const policy = contentPolicy('<script type="importmap">{}</script><script>alert(1)</script>');
   assert.equal(policy.match(/sha256-/g).length, 1);
-  assert.ok(!/script-src[^;]*unsafe/.test(policy));
+  assert.ok(!/'unsafe-eval'/.test(policy));
+  assert.ok(!/script-src[^;]*'unsafe-inline'/.test(policy));
 });
 
 test('folder names are safe on Windows', () => {

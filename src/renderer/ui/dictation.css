@@ -1,0 +1,161 @@
+/* The microphone button, and the strip under the box that shows what it is doing. */
+
+.eh-ui .dictation {
+  display: inline-flex;
+  position: relative;
+  flex: none;
+}
+
+.eh-ui .dictate[aria-pressed='true'] {
+  background: var(--disk);
+  color: var(--on-disk);
+}
+
+.eh-ui .dictate[aria-pressed='true']:hover {
+  background: #ffc68e;
+}
+
+.eh-ui .dictate[aria-busy='true'] {
+  color: var(--disk);
+}
+
+.eh-ui .dictation-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 6px 8px 4px;
+  padding: 9px 12px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--hull-raised);
+  cursor: default;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.eh-ui .dictation-strip:is([data-state='recording'], [data-state='writing']) {
+  padding: 6px 6px 8px 12px;
+  border-color: rgb(255 180 106 / 0.55);
+  background: #1a1713;
+}
+
+.eh-ui .form .dictation-strip {
+  margin: 6px 0 0;
+}
+
+/* A label with the microphone button at the other end. */
+.eh-ui .dictation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.eh-ui .dictation-row .form-label {
+  margin: 0;
+}
+
+.eh-ui .dictation-top,
+.eh-ui .dictation-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eh-ui .dictation-actions {
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.eh-ui .dictation-phase {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  color: var(--disk-hot);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.eh-ui .dictation-phase .icon {
+  width: 13px;
+  height: 13px;
+}
+
+.eh-ui .dictation-light {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--disk);
+  animation: eh-light 1.6s ease-in-out infinite;
+}
+
+@keyframes eh-light {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.eh-ui .dictation-trace {
+  flex: 1;
+  width: 0;
+  height: 24px;
+  color: var(--disk);
+}
+
+.eh-ui [data-state='writing'] .dictation-trace {
+  opacity: 0.35;
+}
+
+.eh-ui .dictation-time {
+  flex: none;
+  color: var(--text-soft);
+  font: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.eh-ui .dictation-strip .dictation-cancel {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.eh-ui .dictation-words {
+  max-height: 6em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Words that may still change. */
+.eh-ui .dictation-open {
+  color: var(--text-soft);
+}
+
+.eh-ui .dictation-hint {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.eh-ui .dictation-hint:empty {
+  display: none;
+}
+
+.eh-ui .dictation-bar {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: rgba(190, 210, 240, 0.16);
+}
+
+.eh-ui .dictation-bar span {
+  display: block;
+  height: 100%;
+  background: var(--disk);
+  transform-origin: left;
+}
+
+.eh-ui .compose .dictation-strip .problem {
+  margin: 0;
+  padding: 0;
+}
