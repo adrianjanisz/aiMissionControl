@@ -16,12 +16,13 @@ import {
 import { DISK_NORMAL } from './blackhole.js';
 import { CameraRig } from './camera.js';
 import { createAura, createBeacon, createOrbit, createShared, createStream } from './effects.js';
-import { VIEW_PITCH, placeAt } from './layout.js';
+import { VIEW_PITCH } from './layout.js';
 import { KIND_NAMES, STATUS_COLORS, describeWorld, hashString, seededRandom } from './palette.js';
 import { AIR_FRAGMENT, AIR_VERTEX, PLANET_VERTEX, RING_FRAGMENT, RING_VERTEX, planetFragment } from './planet-shader.js';
 
 const BIRTH = 2.9;  // seconds
 const FALL = 2.6;
+const MOVE = 2.2;  // to another seat
 const MOONS = 8;
 const SHOW = 0.34; // least cosine between the light and the camera, seen from a world
 const RING_INNER = 1.42;
@@ -35,6 +36,7 @@ const STATUSES = ['working', 'needs', 'done', 'error'];
 const a = new Vector3();
 const b = new Vector3();
 const c = new Vector3();
+const d = new Vector3();
 const stretch = new Matrix4();
 const scratch = new Euler();
 
@@ -191,17 +193,20 @@ class Moon {
 
 export class World {
   /** born: fling it out of the hole instead of simply being there. */
-  constructor(kit, root, agent, slot, born) {
+  constructor(kit, root, agent, system, seat, born) {
     this.kit = kit;
     this.root = root;
     this.id = agent.id;
-    this.slot = slot;
+    this.system = system;
+    this.seat = seat;
     this.recipe = describeWorld(agent.id);
-    this.radius = this.recipe.radius;
+    this.radius = this.size;
     this.ringed = this.recipe.kind === 'RINGED';
-    this.home = placeAt(slot);
+    this.home = system.reach(seat, 0, new Vector3()).add(system.home); // where the map leaves room for it
     this.position = this.home.clone();
     this.rest = this.home.clone(); // where it is, or will be once it has arrived: what the camera aims at
+    this.shift = new Vector3(); // what is left of the way here from its last seat
+    this.moved = MOVE;
     this.leaving = false;
     this.age = born ? 0 : BIRTH;
     this.fade = born ? 1 : 0; // worlds present at the start fade in
@@ -217,9 +222,7 @@ export class World {
     this.mix = new Vector4();
     this.moons = [];
 
-    // The orbit passes through home and leans as little as it can.
-    this.normal = new Vector3(0, 1, 0).addScaledVector(a.copy(this.home).normalize(), -this.home.y / this.home.length()).normalize();
-    this.along = new Vector3().crossVectors(this.normal, this.home);
+    this.heading = new Vector3();
     this.light = new Vector3(0, 1, 0);
     this.path = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
 
@@ -279,6 +282,20 @@ export class World {
     this.motes = motes;
     this.ribbon = ribbon;
     root.add(this.body, this.anchor, this.orbit, motes, ribbon);
+  }
+
+  /** Its radius when it has settled. Those that circle another are smaller. */
+  get size() {
+    return this.seat === 0 ? this.recipe.radius : Math.max(this.recipe.radius * 0.72, 0.85);
+  }
+
+  /** Goes to another seat, or another system. */
+  sit(system, seat) {
+    this.system = system;
+    this.seat = seat;
+    system.reach(seat, 0, this.home).add(system.home);
+    this.shift.copy(this.rest).sub(this.home);
+    this.moved = 0;
   }
 
   /** Room it needs on screen, in world units. */
@@ -419,9 +436,14 @@ export class World {
     if (calm && this.age < BIRTH) this.age = BIRTH;
     this.fade = Math.min(1, this.fade + dt / 1.1);
 
-    // Home drifts to and fro along the orbit, never far enough to meet a neighbour.
-    const sway = calm ? 0 : Math.sin(time * 0.045 * recipe.drift + recipe.phase) * 0.036;
-    a.copy(this.home).multiplyScalar(Math.cos(sway)).addScaledVector(this.along, Math.sin(sway));
+    // One that circles another swings to and fro on its way, so it stays where you know it.
+    const { system, seat } = this;
+    system.reach(seat, calm ? 0 : Math.sin(time * 0.06 * recipe.drift + recipe.phase) * 0.09, a, this.heading).add(system.rest);
+    if (this.moved < MOVE) {
+      this.moved += dt;
+      a.addScaledVector(this.shift, 1 - smooth(this.moved / MOVE));
+    }
+    this.radius += (this.size - this.radius) * (1 - Math.exp(-dt * 2.4));
     this.rest.copy(a);
     this.buildPath(a);
 
@@ -537,9 +559,16 @@ export class World {
 
     const orbit = this.orbit.material.uniforms;
     a.copy(this.position);
+    // The middle one trails a line around the hole, the others one around the middle.
+    const inner = this.seat === 0;
+    if (inner) d.crossVectors(this.system.normal, a);
+    else { a.sub(this.system.rest); d.copy(this.heading); }
+    orbit.uMiddle.value.copy(this.position).sub(a);
     orbit.uOut.value.copy(a);
-    orbit.uAhead.value.crossVectors(this.normal, a);
-    orbit.uAmount.value = 0.17 * this.fade * (1 - 0.85 * own.uClose.value) * (0.4 + 0.6 * this.dim) * smooth(this.arrived * 3 - 2);
+    orbit.uAhead.value.copy(d);
+    orbit.uSpan.value = inner ? 1.15 : 5.6;
+    orbit.uAmount.value = (inner ? 0.17 : 0.42) * this.fade * (1 - 0.85 * own.uClose.value) * (0.4 + 0.6 * this.dim)
+      * smooth(this.arrived * 3 - 2) * smooth((this.moved / MOVE) * 3 - 2);
   }
 
   /** A curve from the inner disk, swept along by its turning, out to a world at end. */
@@ -548,10 +577,11 @@ export class World {
     const far = end.length();
     // The point of the disk plane nearest the world's direction, then back against the turn.
     c.copy(end).addScaledVector(DISK_NORMAL, -end.dot(DISK_NORMAL)).normalize();
-    const start = this.slot % 2 ? 1.15 : 1.4;
+    const turn = this.system.slot + this.seat;
+    const start = turn % 2 ? 1.15 : 1.4;
     p0.copy(c).applyAxisAngle(DISK_NORMAL, start).multiplyScalar(3.4);
     p1.copy(c).applyAxisAngle(DISK_NORMAL, start * 0.55).multiplyScalar(far * 0.55).addScaledVector(DISK_NORMAL, 0.6);
-    p2.copy(end).multiplyScalar(0.74).addScaledVector(DISK_NORMAL, this.slot % 3 ? 1.6 : -1.4);
+    p2.copy(end).multiplyScalar(0.74).addScaledVector(DISK_NORMAL, turn % 3 ? 1.6 : -1.4);
     p3.copy(end);
   }
 

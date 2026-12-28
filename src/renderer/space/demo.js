@@ -1,10 +1,10 @@
-// The scene on its own, with fake agents. Open space/demo.html?count=7 and use window.demo in the console.
+// The scene on its own, with fake agents. Open space/demo.html?count=9 and use window.demo in the console.
 // ?live=0 stops the fake agents from changing, for pictures that can be compared.
 import { createMockBridge } from '../mock-bridge.js';
 import { createSpace } from './index.js';
 
 const query = new URLSearchParams(location.search);
-const bridge = createMockBridge({ count: Number(query.get('count') ?? 7), live: query.get('live') !== '0' });
+const bridge = createMockBridge({ count: Number(query.get('count') ?? 9), live: query.get('live') !== '0' });
 const agents = new Map();
 const log = [];
 
@@ -55,10 +55,12 @@ window.demo = {
     sync();
   },
   /** Any id: the id decides how the world looks. */
-  put(id, name, status = 'idle') {
-    agents.set(id, { id, name, status, activity: '', helpers: [], createdAt: Date.now(), updatedAt: Date.now() });
+  put(id, name, status = 'idle', cwd = '') {
+    agents.set(id, { id, name, status, cwd, activity: '', helpers: [], createdAt: Date.now(), updatedAt: Date.now() });
     sync();
   },
+  /** Who sits where: folder, place, seat. */
+  seats: () => space.debug.list.map(({ id, key, world }) => [agents.get(id)?.name ?? 'leaving', key.split('\\').at(-1), world.system.slot, world.seat]),
   /** One world of each kind, in place of the fake agents. Resolves to their kinds in order. */
   async kinds(status = 'idle') {
     const { describeWorld } = await import('./palette.js');

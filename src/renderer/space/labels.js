@@ -69,7 +69,7 @@ export class Labels {
     button.append(name, folder, activity);
     const label = {
       id: agent.id, button, text, activity, folder, where,
-      name: null, doing: null, status: null, cwd: null,
+      name: null, doing: null, status: null, cwd: null, withFolder: true,
       x: 0, y: 0, reach: 0, depth: 0, strength: 1, // set by the scene every frame
       shown: false, urgent: false, subject: false, aside: false, tight: false,
       fullWidth: 0, fullHeight: 0, slimWidth: 0, slimHeight: 0, stale: true,
@@ -81,23 +81,21 @@ export class Labels {
     button.addEventListener('pointerleave', () => this.onHover(null));
     this.layer.append(button);
     this.items.add(label);
-    this.write(label, agent);
     return label;
   }
 
-  /** Puts an agent's words into its label. Cheap when nothing changed. */
-  write(label, agent) {
+  /** Puts an agent's words into its label. Cheap when nothing changed. A system shows its folder once, in the middle. */
+  write(label, agent, withFolder = true) {
     const doing = agent.activity || '';
-    if (label.name === agent.name && label.doing === doing && label.status === agent.status && label.cwd === agent.cwd) return;
+    if (label.name === agent.name && label.doing === doing && label.status === agent.status && label.cwd === agent.cwd && label.withFolder === withFolder) return;
     if (label.name !== agent.name) label.text.textContent = agent.name;
     if (label.doing !== doing) label.activity.textContent = doing;
     if (label.status !== agent.status) label.button.dataset.status = agent.status;
     const place = folderName(agent.cwd);
-    if (label.cwd !== agent.cwd) {
-      label.where.textContent = place;
-      label.folder.hidden = place === '';
-      label.button.title = agent.cwd ?? '';
-    }
+    label.where.textContent = place;
+    label.folder.hidden = place === '' || !withFolder;
+    label.button.title = agent.cwd ?? '';
+    label.withFolder = withFolder;
     label.cwd = agent.cwd;
     label.name = agent.name;
     label.doing = doing;

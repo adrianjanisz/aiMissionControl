@@ -31,7 +31,7 @@ const REPLY = [
   'The one gap left is a source for the population figure.',
 ];
 
-export function createMockBridge({ count = 7, live = true, signedIn = true, speechState = 'missing' } = {}) {
+export function createMockBridge({ count = 9, live = true, signedIn = true, speechState = 'missing' } = {}) {
   const listeners = new Set();
   const agents = new Map();
   const items = new Map();
@@ -128,9 +128,12 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
     ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [{ id: 'h1', name: 'Check links', status: 'working' }, { id: 'h2', name: 'Find photos', status: 'working' }] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
     ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'In the Claude app', elsewhere: 'busy' }],
-    ['Summer budget', 'idle'],
+    ['Karambit skins', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game' }],
     ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
+    ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Finished' }],
+    ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms' }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
+    ['Summer budget', 'idle'],
     ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [{ id: 'h3', name: 'Check accents', status: 'working' }] }],
     ['Trip to Kraków', 'idle'],
     ['Resume rewrite', 'done', { activity: 'Finished' }],

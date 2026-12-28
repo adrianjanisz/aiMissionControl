@@ -17,6 +17,7 @@ import { FULLSCREEN } from './glsl.js';
 import { Labels } from './labels.js';
 import { Post } from './post.js';
 import { Quality } from './quality.js';
+import { System, folderKey } from './systems.js';
 import { Textures } from './textures.js';
 import { World, WorldKit } from './worlds.js';
 
@@ -33,6 +34,8 @@ void main() {
   gl_FragColor = vec4(hole.rgb, hole.a < 0.0 ? 1.0 + hole.a : 1.0);
 }
 `;
+
+const byAge = (x, y) => x.createdAt - y.createdAt || (x.id < y.id ? -1 : 1);
 
 export function createSpace({ container, onSelect, onCore }) {
   container.classList.add('space');
@@ -67,6 +70,7 @@ export function createSpace({ container, onSelect, onCore }) {
   const dust = createDust(kit.shared);
   scene.add(backdrop, dust);
 
+  const systems = new Map(); // folder -> System
   const worlds = new Map(); // id -> { world, label }
   const list = [];          // the same entries, for the render loop
   let synced = false;
@@ -133,11 +137,44 @@ export function createSpace({ container, onSelect, onCore }) {
 
   /* ---------- Agents ---------- */
 
-  function freeSlot() {
-    for (let n = 0; ; n++) {
-      let taken = false;
-      for (const entry of list) if (entry.world.slot === n) { taken = true; break; }
-      if (!taken) return n;
+  /** The lowest number no world has, counting those still on their way into the hole. */
+  function lowest(taken) {
+    let n = 0;
+    while (list.some((entry) => taken(entry.world) === n)) n++;
+    return n;
+  }
+
+  /** The folder's system, and a free seat in it. */
+  function seatFor(key) {
+    let system = systems.get(key);
+    if (!system) {
+      system = new System(lowest((world) => world.system.slot));
+      systems.set(key, system);
+    }
+    return [system, lowest((world) => (world.system === system ? world.seat : -1))];
+  }
+
+  const members = (system) => [...worlds.values()].filter((entry) => entry.world.system === system);
+
+  /** An agent's folder can change once, when its first message names it. */
+  function regroup(entry, key) {
+    const { system } = entry.world;
+    const alone = members(system).length === 1;
+    if (alone) systems.delete(entry.key);
+    entry.key = key;
+    if (alone && !systems.has(key)) systems.set(key, system);
+    else entry.world.sit(...seatFor(key));
+  }
+
+  /** The oldest sits in the middle, so a system looks the same after a restart. Empty ones give up their place. */
+  function tidy() {
+    for (const [key, system] of systems) {
+      const left = members(system).sort(byAge);
+      if (!left.length) systems.delete(key);
+      else if (left[0].world.seat !== 0) {
+        left.find((entry) => entry.world.seat === 0)?.world.sit(system, left[0].world.seat);
+        left[0].world.sit(system, 0);
+      }
     }
   }
 
@@ -151,15 +188,23 @@ export function createSpace({ container, onSelect, onCore }) {
       if (!entry) { arrivals.push(agent); continue; }
       entry.seen = true;
       entry.world.setAgent(agent);
-      labels.write(entry.label, agent);
+      if (entry.createdAt !== agent.createdAt) {
+        entry.createdAt = agent.createdAt;
+        changed = true;
+      }
+      if (entry.key !== folderKey(agent)) {
+        regroup(entry, folderKey(agent));
+        changed = true;
+      }
     }
     if (arrivals.length) {
-      arrivals.sort((x, y) => x.createdAt - y.createdAt || (x.id < y.id ? -1 : 1));
+      arrivals.sort(byAge);
       for (const agent of arrivals) {
-        const world = new World(kit, scene, agent, freeSlot(), synced && !rig.calm);
+        const key = folderKey(agent);
+        const world = new World(kit, scene, agent, ...seatFor(key), synced && !rig.calm);
         world.setAgent(agent);
-        const entry = { id: agent.id, world, label: labels.add(agent), seen: true, subject: null };
-        entry.subject = { position: world.rest, radius: world.frameRadius, others: () => neighbours(world) };
+        const entry = { id: agent.id, createdAt: agent.createdAt, key, world, label: labels.add(agent), seen: true, subject: null };
+        entry.subject = { position: world.rest, get radius() { return world.frameRadius; }, others: () => neighbours(world) };
         worlds.set(agent.id, entry);
         list.push(entry);
         if (synced) flare = Math.max(flare, 0.9);
@@ -175,6 +220,11 @@ export function createSpace({ container, onSelect, onCore }) {
       if (focused === id) focus(null);
     }
     synced = true;
+    if (changed) tidy();
+    for (const agent of agents) {
+      const { label, world } = worlds.get(agent.id);
+      labels.write(label, agent, world.seat === 0);
+    }
     if (changed) {
       stepBack();
       refit();
@@ -403,6 +453,7 @@ export function createSpace({ container, onSelect, onCore }) {
     // An uneven flicker for broken worlds, held still in calm mode.
     common.uFlicker.value = rig.calm ? 0.7 : flicker(time);
     const pixel = (2 * TAN_HALF) / canvas.height;
+    for (const system of systems.values()) system.update(time, rig.calm);
     let fallen = false;
     for (let n = 0; n < list.length; n++) {
       const { world } = list[n];
