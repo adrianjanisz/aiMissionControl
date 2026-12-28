@@ -437,6 +437,10 @@ export class Engine extends EventEmitter {
       agent.title = chat.title; // only a guess, so the name given here stays
       return;
     }
+    if (agent.imported && agent.createdAt !== chat.createdAt) {
+      agent.createdAt = chat.createdAt;
+      this.#changed(agent, agent.updatedAt);
+    }
     const archived = chat.archived || (agent.listed && chat.listed === false);
     if (chat.listed) agent.listed = true;
     if (archived !== agent.archived && agent.state !== 'working') {

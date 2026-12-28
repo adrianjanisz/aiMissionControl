@@ -50,7 +50,7 @@ export class ClaudeChats {
           id: entry.sessionId,
           title: entry.customTitle || there?.title || entry.summary || '',
           cwd: entry.cwd ?? (await this.#folderOf(entry.sessionId)),
-          createdAt: entry.createdAt ?? entry.lastModified,
+          createdAt: there?.createdAt || entry.createdAt || entry.lastModified, // a copy starts with its original's date
           updatedAt: entry.lastModified,
           archived: entry.archived === true || there?.archived === true,
           byPerson: byPerson.has(entry.sessionId),

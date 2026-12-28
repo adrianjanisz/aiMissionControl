@@ -105,7 +105,7 @@ test('the Claude app says which chats it lists, which are archived and which are
   const app = new ClaudeApp(() => appData({ LOCALAPPDATA: data, APPDATA: path.join(data, 'none') }));
   assert.equal(await app.chats(), null); // nothing there: not known
   put('local_1.json', { cliSessionId: 'b', title: 'Slip app', priorCliSessionIds: ['a'] });
-  put('local_2.json', { cliSessionId: 'c', title: 'Old', isArchived: true });
+  put('local_2.json', { cliSessionId: 'c', title: 'Old', createdAt: 77, isArchived: true });
   put('local_3.json', { title: 'Nothing said yet' });
   put('scheduled-tasks.json', '{');
   const all = ['a', 'b', 'c', 'd'].map((id) => ({ sessionId: id, summary: `First words of ${id}`, cwd: 'C:\\one', createdAt: 1, lastModified: 2 }));
@@ -116,6 +116,7 @@ test('the Claude app says which chats it lists, which are archived and which are
     ['c', 'Old', true, true, []],
     ['d', 'First words of d', false, false, []],
   ]);
+  assert.deepEqual((await chats.list()).map((chat) => chat.createdAt), [1, 77, 1]);
   put('local_1.json', '{"half":'); // being written right now
   assert.equal(await app.chats(), null);
   put('local_1.json', { cliSessionId: 'b', title: 'Renamed', priorCliSessionIds: ['a'] });

@@ -23,7 +23,7 @@ export class ClaudeApp {
   }
 
   /**
-   * chat id -> { title, archived, before }, or null when the app cannot be asked. `before` are the ids of older copies:
+   * chat id -> { title, createdAt, archived, before }, or null when the app cannot be asked. `before` are the ids of older copies:
    * going back to an earlier message there starts a new file and leaves the old one behind.
    */
   async chats() {
@@ -52,6 +52,7 @@ export class ClaudeApp {
     const entry = {
       id: typeof saved.cliSessionId === 'string' ? saved.cliSessionId : '', // none before the first message
       title: typeof saved.title === 'string' ? saved.title : '',
+      createdAt: Number.isFinite(saved.createdAt) ? saved.createdAt : 0,
       archived: saved.isArchived === true,
       before: Array.isArray(saved.priorCliSessionIds) ? saved.priorCliSessionIds.filter((id) => typeof id === 'string') : [],
     };
