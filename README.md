@@ -21,7 +21,18 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Pick the Claude model and effort per chat, when you launch it or later under the message box.
 - Closing the window while agents are working keeps them running in the tray.
 - Chats are saved in `%APPDATA%/AI Mission Control` and carry on after a restart.
+- **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
 - **Delete chat** moves the chat, Claude's memory of it and the folder the app made to the Recycle Bin. A folder you chose yourself is never deleted.
+
+## Together with the Claude app
+
+Your Claude Code chats are on the map too, whether they started in the Claude app, a terminal or VS Code. They are the same chats, not copies: go on in either place and the other one has it.
+
+- **Open in Claude** shows a chat from here in the Claude app. Chats made here only appear there once you do.
+- While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done.
+- A name you change here may not change in the Claude app.
+- Deleting one of these chats deletes its messages for both. The Claude app may still list it.
+- Chats from the Chat tab of the Claude app live on claude.ai and are not included.
 
 ## Dictation
 

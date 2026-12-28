@@ -4,6 +4,8 @@ AI Mission Control is an Electron app with no build step. Edit a file, reopen th
 
 ```
 src/main/       Node side: window, agent engine, saving to disk
+  chats.js      Claude Code's own chats on this PC: list, read, rename, which are open, hand over to the Claude app
+  history.js    Turns one of those into Items
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
@@ -31,6 +33,9 @@ interface Agent {
   cwd: string;             // the agent's own folder
   status: Status;
   activity: string;        // short and human: "Editing essay.md". '' when quiet
+  elsewhere: '' | 'busy' | 'waiting'; // the Claude app has it in use, so nothing can be sent or stopped from here.
+                           // status is then 'working' or 'needs', with pending null
+  canOpen: boolean;        // there is a saved chat, so openInClaude can work
   mode: 'default' | 'acceptEdits' | 'plan';
   model: string;           // a Model.value. '' means the account default
   effort: Effort;          // '' means the model's own default
@@ -57,6 +62,7 @@ interface Removal {        // what deleting an agent would take with it
   made: boolean;           // the app made this folder, so it can be deleted too
   shared: boolean;         // another agent works in it, so it has to stay
   files: number;           // how many files are in it. Counting stops at 1000
+  claude: boolean;         // the Claude app uses this chat too
 }
 
 type Pending =
@@ -83,9 +89,10 @@ type Item =
 ```ts
 list(): Promise<Agent[]>
 transcript(id): Promise<Item[]>
+watch(id | null): Promise<void>      // the agent on screen. What is said in its chat elsewhere then arrives as items
 create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
   // no cwd: a folder is made in Documents/AI Mission Control. No name: the first message names the agent and its folder
-send(id, text): Promise<void>        // while working, the message is queued for the agent
+send(id, text): Promise<void>        // while working, the message is queued for the agent. Rejects while `elsewhere` is set
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
@@ -96,6 +103,9 @@ models(): Promise<Model[]>           // only the default until the user is signe
 setModel(id, model): Promise<void>   // from the next reply on. Resets effort to '' if the new model lacks that level
 setEffort(id, effort): Promise<void> // from the next reply on
 markSeen(id): Promise<void>          // done -> idle
+hide(id): Promise<void>              // off the map ({ type: 'removed' }), the chat stays
+hidden(): Promise<{ id, name, cwd }[]> // ask again on { type: 'hidden' }
+unhide(id): Promise<void>
 removal(id): Promise<Removal>        // ask before showing the confirmation
 remove(id, { folder: boolean }): Promise<void>
   // Deletes the chat, Claude's memory of it and, with folder: true, the folder the app made. All of it goes to the
@@ -103,6 +113,7 @@ remove(id, { folder: boolean }): Promise<void>
   // it rejects and nothing is removed.
 pickFolder(): Promise<string | null>
 openFolder(id): Promise<void>
+openInClaude(id): Promise<void>      // shows the same chat in the Claude app. Rejects with a sentence for the user
 openLink(url): Promise<void>         // http(s) only, opens in the default browser
 auth(): Promise<Auth>
 signIn(): Promise<void>              // opens Claude's own login page in the browser. The app never sees a password
@@ -115,7 +126,7 @@ useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
-  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
@@ -133,6 +144,19 @@ interface Music {
 
 type Auth = { state: 'checking' | 'in' | 'out' | 'signing-in'; message: string } // message: a problem to show, or ''
 ```
+
+## Chats that the Claude app uses too
+
+Claude Code keeps every chat in `~/.claude/projects`. The engine reads those through the SDK and never writes to the files itself.
+
+- `imported` agents came from there. Their transcript is read from that file each time and not copied to the app's data.
+- `shared` agents are imported, or were opened in the Claude app from here. Before each message the engine asks
+  `claude agents --json` whether the chat is busy, and adds what was said elsewhere since `syncedAt`.
+- If something was said elsewhere, the process open here is closed: it has not heard it, and going on would drop it.
+  The Claude app does the same on its side when a chat changed while it was quiet there.
+- Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
+  they mean always comes from the SDK or the command.
+- The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.
 
 ## Store (`store.js`)
 
