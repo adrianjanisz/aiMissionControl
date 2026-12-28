@@ -1,6 +1,18 @@
 // Fake agents that behave like real ones, for `npm run demo` and the harness pages. Never talks to Claude.
 const MIN = 60_000;
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const MODELS = [
+  { value: '', name: 'Default (Opus 5.6)', description: 'For complex work and everyday tasks', efforts: EFFORTS, older: false },
+  { value: 'opus', name: 'Opus 5.6', description: 'For complex work and everyday tasks', efforts: EFFORTS, older: false },
+  { value: 'sonnet', name: 'Sonnet 5.6', description: 'Most efficient for simpler tasks', efforts: EFFORTS, older: false },
+  { value: 'fable', name: 'Fable 5.2', description: 'For your toughest challenges', efforts: EFFORTS, older: false },
+  { value: 'haiku', name: 'Haiku 5.5', description: 'Fastest for quick answers', efforts: EFFORTS, older: false },
+  { value: 'claude-opus-5-5', name: 'Opus 5.5', description: 'For complex work and everyday tasks', efforts: EFFORTS, older: true },
+  { value: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', description: 'Fastest for quick answers', efforts: [], older: true },
+  { value: 'claude-opus-4-6', name: 'Opus 4.6', description: 'For complex work and everyday tasks', efforts: ['low', 'medium', 'high', 'max'], older: true },
+];
+
 const STEPS = [
   ['Read', 'Reading notes.md', 'notes.md', '42 lines'],
   ['WebSearch', 'Searching the web', 'tidal locking exoplanets', '8 results'],
@@ -19,12 +31,14 @@ const REPLY = [
   'The one gap left is a source for the population figure.',
 ];
 
-export function createMockBridge({ count = 7, live = true, signedIn = true } = {}) {
+export function createMockBridge({ count = 7, live = true, signedIn = true, speechState = 'missing' } = {}) {
   const listeners = new Set();
   const agents = new Map();
   const items = new Map();
   let serial = 0;
   let auth = { state: signedIn ? 'in' : 'out', message: '' };
+  let speech = { state: speechState, progress: 0, size: 412_000_000, message: '' };
+  let speechRun = null;
 
   const uid = (prefix) => `${prefix}-${++serial}`;
   const emit = (event) => {
@@ -60,6 +74,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true } = {
       activity: '',
       mode: 'default',
       model: '',
+      effort: '',
       createdAt: now - (40 - serial) * MIN,
       updatedAt: now,
       helpers: [],
@@ -107,11 +122,11 @@ export function createMockBridge({ count = 7, live = true, signedIn = true } = {
 
   const SEEDS = [
     ['History essay', 'needs', { activity: 'Has a question', pending: question(), pendingCount: 1 }],
-    ['Portfolio site', 'working', { activity: 'Editing styles.css', helpers: [{ id: 'h1', name: 'Check links', status: 'working' }, { id: 'h2', name: 'Find photos', status: 'working' }] }],
+    ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [{ id: 'h1', name: 'Check links', status: 'working' }, { id: 'h2', name: 'Find photos', status: 'working' }] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
-    ['Roblox karambit pass', 'working', { activity: 'Running tests' }],
+    ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'Running tests' }],
     ['Summer budget', 'idle'],
-    ['NFL model tweaks', 'needs', { activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
+    ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
     ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [{ id: 'h3', name: 'Check accents', status: 'working' }] }],
     ['Trip to Kraków', 'idle'],
@@ -185,8 +200,8 @@ export function createMockBridge({ count = 7, live = true, signedIn = true } = {
       await wait(120);
       return structuredClone(items.get(id) ?? []);
     },
-    async create({ name, prompt, cwd, mode = 'default', model = '' }) {
-      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, turns: 0 });
+    async create({ name, prompt, cwd, mode = 'default', model = '', effort = '' }) {
+      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0 });
       if (cwd) agents.get(id).cwd = cwd;
       items.set(id, []);
       emit({ type: 'agent', agent: agents.get(id) });
@@ -214,10 +229,23 @@ export function createMockBridge({ count = 7, live = true, signedIn = true } = {
     },
     rename: async (id, name) => patch(id, { name }),
     setMode: async (id, mode) => patch(id, { mode }),
+    models: async () => structuredClone(MODELS),
+    async setModel(id, model) {
+      const efforts = MODELS.find((entry) => entry.value === model).efforts;
+      patch(id, { model, effort: efforts.includes(agents.get(id).effort) ? agents.get(id).effort : '' });
+    },
+    setEffort: async (id, effort) => patch(id, { effort }),
+    async removal(id) {
+      // Every third fake agent works in a folder "the user chose".
+      const n = [...agents.keys()].indexOf(id);
+      const made = n % 3 !== 2;
+      return { folder: made ? agents.get(id).cwd : 'C:\\Users\\you\\Desktop\\chem-lab', made, shared: n === 3, files: n === 4 ? 0 : 3 + n * 4 };
+    },
     async markSeen(id) {
       if (agents.get(id)?.status === 'done') patch(id, { status: 'idle', activity: '' });
     },
     async remove(id) {
+      await wait(900);
       runs.delete(id);
       agents.delete(id);
       items.delete(id);
@@ -226,6 +254,24 @@ export function createMockBridge({ count = 7, live = true, signedIn = true } = {
     pickFolder: async () => 'C:\\Users\\you\\Documents\\Homework',
     openFolder: async () => {},
     openLink: async () => {},
+    speech: async () => ({ ...speech }),
+    async speechDownload() {
+      if (speech.state === 'downloading' || speech.state === 'ready') return;
+      const run = (speechRun = Symbol('download'));
+      for (let step = 0; step <= 20 && speechRun === run; step++) {
+        speech = { ...speech, state: 'downloading', progress: step / 20, message: '' };
+        emit({ type: 'speech', speech });
+        await wait(150);
+      }
+      if (speechRun !== run) return;
+      speech = { ...speech, state: 'ready', progress: 1 };
+      emit({ type: 'speech', speech });
+    },
+    async speechCancel() {
+      speechRun = null;
+      speech = { ...speech, state: 'missing', progress: 0 };
+      emit({ type: 'speech', speech });
+    },
     auth: async () => ({ ...auth }),
     async signIn() {
       auth = { state: 'signing-in', message: '' };

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { claudeFiles, countFiles, isOwnFolder } from '../src/main/deleting.js';
 import { Engine } from '../src/main/engine.js';
+import { makeFolder } from '../src/main/folders.js';
 import { Saves } from '../src/main/saves.js';
 
 const tick = (ms = 5) => new Promise((done) => setTimeout(done, ms));
@@ -17,7 +19,7 @@ function fakeClaude() {
     let ended = false;
     let failure = null;
     const run = {
-      options, received: [], interrupted: 0, closed: false,
+      options, received: [], models: [], efforts: [], interrupted: 0, closed: false,
       say(message) { out.push({ session_id: 'session-1', ...message }); wake(); },
       die(error) { failure = error; ended = true; wake(); },
       ask: (tool, input, context = {}) => options.canUseTool(tool, input, { requestId: `r${Math.random()}`, ...context }),
@@ -35,6 +37,8 @@ function fakeClaude() {
     return Object.assign(generator, {
       interrupt: async () => { run.interrupted++; },
       setPermissionMode: async (mode) => ({ mode }),
+      setModel: async (model) => void run.models.push(model),
+      applyFlagSettings: async ({ effortLevel }) => void run.efforts.push(effortLevel),
       close: () => { run.closed = true; ended = true; wake(); },
     });
   }
@@ -223,20 +227,140 @@ test('agents survive a restart, and one cut off mid-turn says so once', async ()
   third.engine.shutdown();
 });
 
-test('removing an agent stops it and sets its transcript aside', async () => {
-  const { engine, runs, events, dir } = setup();
-  const { id } = await engine.create({ prompt: 'Go' });
-  const answer = runs[0].ask('Bash', { command: 'x' });
-  engine.remove(id);
-  assert.equal((await answer).behavior, 'deny');
-  assert.equal(runs[0].closed, true);
-  runs[0].say(ok);
+/** An engine over real temporary folders. "trash" moves things to a bin folder, as Windows does. */
+function setupOnDisk() {
+  const root = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
+  const [parent, home, bin, chosen] = ['Event Horizon', 'claude', 'bin', 'my project'].map((name) => path.join(root, name));
+  for (const dir of [parent, home, bin, chosen]) mkdirSync(dir);
+  writeFileSync(path.join(chosen, 'mine.txt'), 'precious');
+  const trashed = [];
+  const broken = { on: false };
+  const disk = {
+    isOwn: (folder) => isOwnFolder(parent, folder),
+    count: countFiles,
+    claudeFiles: (sessions, folderGone) => claudeFiles(home, sessions, folderGone),
+    async trash(item) {
+      if (broken.on) throw new Error('in use');
+      if (!existsSync(item)) return;
+      renameSync(item, path.join(bin, String(trashed.length)));
+      trashed.push(path.relative(root, item));
+    },
+  };
+  const all = setup({ dir: path.join(root, 'data'), makeFolder: (name) => makeFolder(parent, name), disk, closingTime: 5 });
+  /** What Claude Code would leave behind for a chat. */
+  const remember = (project, session) => {
+    const dir = path.join(home, 'projects', project);
+    mkdirSync(path.join(dir, 'memory'), { recursive: true });
+    writeFileSync(path.join(dir, `${session}.jsonl`), '{}');
+    return dir;
+  };
+  return { ...all, root, parent, home, chosen, trashed, broken, remember };
+}
+const SESSION = '11111111-2222-4333-8444-555555555555';
+const OTHER = '99999999-2222-4333-8444-555555555555';
+
+test('deleting a chat takes the folder the app made, Claude\'s memory and the transcript', async () => {
+  const { engine, runs, events, remember, parent, saves, dir } = setupOnDisk();
+  const { id, cwd } = await engine.create({ name: 'Essay', prompt: 'Go' });
+  writeFileSync(path.join(cwd, 'essay.md'), 'text');
+  runs[0].say({ ...ok, session_id: SESSION });
   await tick();
+  const project = remember('essay', SESSION);
+  const waiting = runs[0].ask('Bash', { command: 'x' });
+  assert.deepEqual(await engine.removal(id), { folder: cwd, made: true, shared: false, files: 1 });
+  const going = engine.remove(id, { folder: true });
+  assert.throws(() => engine.send(id, 'hi'), /being deleted/);
+  await going;
+  assert.equal((await waiting).behavior, 'deny');
+  assert.equal(runs[0].closed, true);
   assert.deepEqual(engine.list(), []);
   assert.equal(events.at(-1).type, 'removed');
-  assert.deepEqual(readdirSync(path.join(dir, 'transcripts', 'removed')), [`${id}.json`]);
-  assert.throws(() => engine.send(id, 'hi'), /no longer on the map/);
+  assert.deepEqual([existsSync(cwd), existsSync(project), existsSync(parent)], [false, false, true]);
+  saves.flush();
+  assert.deepEqual(readdirSync(path.join(dir, 'transcripts')), []);
+  assert.ok(!readFileSync(path.join(dir, 'agents.json'), 'utf8').includes(id));
+});
+
+test('a folder the user chose is never deleted, whatever is asked', async () => {
+  const { engine, runs, chosen, remember, status } = setupOnDisk();
+  const { id } = await engine.create({ prompt: 'Go', cwd: chosen });
+  runs[0].say({ ...ok, session_id: SESSION });
+  await tick();
+  const project = remember('mine', SESSION);
+  remember('mine', OTHER);
+  assert.equal((await engine.removal(id)).made, false);
+  await assert.rejects(engine.remove(id, { folder: true }), /has to stay/);
+  assert.equal(status(id), 'done');
+  await engine.remove(id);
+  assert.equal(readFileSync(path.join(chosen, 'mine.txt'), 'utf8'), 'precious');
+  // Another chat's memory in the same project stays.
+  assert.deepEqual(readdirSync(project).sort(), [`${OTHER}.jsonl`, 'memory']);
+});
+
+test('a folder another agent works in stays', async () => {
+  const { engine } = setupOnDisk();
+  const first = await engine.create({ name: 'Essay' });
+  mkdirSync(path.join(first.cwd, 'part two'));
+  await engine.create({ name: 'Second', cwd: path.join(first.cwd, 'part two') });
+  assert.equal((await engine.removal(first.id)).shared, true);
+  await assert.rejects(engine.remove(first.id, { folder: true }), /has to stay/);
+  await engine.remove(first.id);
+  assert.equal(existsSync(first.cwd), true);
+});
+
+test('if the folder is locked, nothing is lost and it can be tried again', async () => {
+  const { engine, broken } = setupOnDisk();
+  const { id, cwd } = await engine.create({ name: 'Essay', prompt: 'Go' });
+  broken.on = true;
+  await assert.rejects(engine.remove(id, { folder: true }), /Nothing was deleted/);
+  assert.equal(existsSync(cwd), true);
+  assert.ok(engine.transcript(id).some((item) => item.text === 'Go'));
+  broken.on = false;
+  await engine.remove(id, { folder: true });
+  assert.equal(existsSync(cwd), false);
+});
+
+test('only real folders directly inside the app\'s own folder count as its own', async () => {
+  const { parent, chosen, root } = setupOnDisk();
+  mkdirSync(path.join(parent, 'a', 'b'), { recursive: true });
+  symlinkSync(chosen, path.join(parent, 'link'), 'junction');
+  assert.equal(await isOwnFolder(parent, path.join(parent, 'a')), true);
+  for (const folder of [parent, root, chosen, path.join(parent, 'a', 'b'), path.join(parent, 'link'), path.join(parent, 'gone'),
+    path.join(parent, 'a', '..', '..', 'my project'), path.join(parent, '..'), '']) {
+    assert.equal(await isOwnFolder(parent, folder), false, folder);
+  }
+  // Counting does not follow links out of the folder either.
+  assert.equal(await countFiles(parent), 1);
+});
+
+test('a strange session id cannot point at other files', async () => {
+  const { home, remember } = setupOnDisk();
+  remember('p', SESSION);
+  assert.deepEqual(await claudeFiles(home, ['..', '', '../../x', 'memory'], true), []);
+});
+
+test('the model and effort can change mid-chat and are kept', async () => {
+  const { engine, runs, dir } = setup();
+  engine.setModels([
+    { value: '', name: 'Default', description: '', efforts: ['low', 'high', 'max'], older: false },
+    { value: 'sonnet', name: 'Sonnet', description: '', efforts: ['low', 'high'], older: false },
+    { value: 'old', name: 'Old', description: '', efforts: [], older: true },
+  ]);
+  const { id } = await engine.create({ prompt: 'Go', effort: 'max' });
+  assert.deepEqual([runs[0].options.model, runs[0].options.effort], ['default', 'max']);
+  await engine.setModel(id, 'sonnet');
+  assert.deepEqual([runs[0].models, runs[0].efforts], [['sonnet'], [null]]); // sonnet has no max here
+  assert.equal(engine.list()[0].effort, '');
+  await engine.setEffort(id, 'high');
+  await assert.rejects(engine.setEffort(id, 'max'), /effort level/);
+  await assert.rejects(engine.setModel(id, 'nope'), /not available/);
+  await assert.rejects(engine.create({ prompt: 'x', model: 'old', effort: 'low' }), /effort level/);
   engine.shutdown();
+
+  const again = setup({ dir });
+  again.engine.send(id, 'More');
+  assert.deepEqual([again.runs[0].options.model, again.runs[0].options.effort], ['sonnet', 'high']);
+  again.engine.shutdown();
 });
 
 test("an untrusted folder's own settings are left out", async () => {

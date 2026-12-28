@@ -32,13 +32,31 @@ interface Agent {
   status: Status;
   activity: string;        // short and human: "Editing essay.md". '' when quiet
   mode: 'default' | 'acceptEdits' | 'plan';
-  model: string;           // '' means the account default
+  model: string;           // a Model.value. '' means the account default
+  effort: Effort;          // '' means the model's own default
   createdAt: number;       // ms
   updatedAt: number;       // ms
   helpers: { id: string; name: string; status: 'working' | 'done' | 'error' }[]; // subagents, drawn as moons
   pending: Pending | null; // the oldest unanswered request
   pendingCount: number;
   turns: number;
+}
+
+type Effort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+interface Model {
+  value: string;           // '' is the account default and always comes first
+  name: string;            // "Default (Opus 5.6)", "Sonnet 5.6"
+  description: string;     // "Most efficient for simpler tasks"
+  efforts: Effort[];       // levels it accepts, without ''. Empty: no effort control
+  older: boolean;          // keep these behind the current ones
+}
+
+interface Removal {        // what deleting an agent would take with it
+  folder: string;          // its full path
+  made: boolean;           // the app made this folder, so it can be deleted too
+  shared: boolean;         // another agent works in it, so it has to stay
+  files: number;           // how many files are in it. Counting stops at 1000
 }
 
 type Pending =
@@ -65,7 +83,7 @@ type Item =
 ```ts
 list(): Promise<Agent[]>
 transcript(id): Promise<Item[]>
-create({ name, prompt, cwd?, mode?, model? }): Promise<Agent>  // no cwd: a folder is made in Documents/Event Horizon
+create({ name, prompt, cwd?, mode?, model?, effort? }): Promise<Agent>  // no cwd: a folder is made in Documents/Event Horizon
 send(id, text): Promise<void>        // while working, the message is queued for the agent
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>
@@ -73,17 +91,35 @@ respond(id, pendingId, response): Promise<void>
   // question:   { answers: Record<questionText, string> }   multi-select answers joined with ', '
 rename(id, name): Promise<void>
 setMode(id, mode): Promise<void>
+models(): Promise<Model[]>           // only the default until the user is signed in; ask again on { type: 'models' }
+setModel(id, model): Promise<void>   // from the next reply on. Resets effort to '' if the new model lacks that level
+setEffort(id, effort): Promise<void> // from the next reply on
 markSeen(id): Promise<void>          // done -> idle
-remove(id): Promise<void>            // takes it off the map. The folder and its files stay on disk
+removal(id): Promise<Removal>        // ask before showing the confirmation
+remove(id, { folder: boolean }): Promise<void>
+  // Deletes the chat, Claude's memory of it and, with folder: true, the folder the app made. All of it goes to the
+  // Recycle Bin. A folder the user chose is never deleted. Can take a few seconds. If the folder cannot be deleted
+  // it rejects and nothing is removed.
 pickFolder(): Promise<string | null>
 openFolder(id): Promise<void>
 openLink(url): Promise<void>         // http(s) only, opens in the default browser
 auth(): Promise<Auth>
 signIn(): Promise<void>              // opens Claude's own login page in the browser. The app never sees a password
+speech(): Promise<Speech>            // the speech-to-text model for dictation. It runs on this PC
+speechDownload(): Promise<void>      // starts the one-time download, or does nothing if it is there or on its way
+speechCancel(): Promise<void>
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
-  // { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+
+interface Speech {
+  state: 'missing' | 'downloading' | 'ready' | 'failed';
+  progress: number;        // 0 to 1 while downloading
+  size: number;            // bytes to download in total
+  message: string;         // why it failed, or ''
+}
+// Once ready, the page reads the model from /speech/<file>. It never goes online itself.
 
 type Auth = { state: 'checking' | 'in' | 'out' | 'signing-in'; message: string } // message: a problem to show, or ''
 ```

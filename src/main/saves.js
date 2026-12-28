@@ -10,7 +10,7 @@ export class Saves {
 
   constructor(dir) {
     this.#dir = dir;
-    mkdirSync(path.join(dir, 'transcripts', 'removed'), { recursive: true });
+    mkdirSync(path.join(dir, 'transcripts'), { recursive: true });
   }
 
   #agentsFile = () => path.join(this.#dir, 'agents.json');
@@ -59,11 +59,11 @@ export class Saves {
   saveAgents = (read) => this.#later(this.#agentsFile(), read);
   saveItems = (id, read) => this.#later(this.#itemsFile(id), read);
 
-  /** The chat leaves the map but its transcript is only set aside. */
-  setAside(id) {
+  /** Stops saving a transcript, so it can be deleted. Returns its file if there is one. */
+  release(id) {
     const file = this.#itemsFile(id);
     this.#now(file);
-    if (existsSync(file)) renameSync(file, path.join(this.#dir, 'transcripts', 'removed', `${id}.json`));
+    return existsSync(file) ? file : null;
   }
 
   flush() {

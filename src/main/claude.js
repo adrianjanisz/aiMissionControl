@@ -22,6 +22,41 @@ export function agentEnv(source = process.env) {
   return env;
 }
 
+/** The models this account can use, in the shape docs/CONTRACT.md describes. Asking costs nothing: no message is sent. */
+export async function listModels(query, cwd) {
+  let letGo;
+  const silence = (async function* () {
+    await new Promise((done) => (letGo = done));
+  })();
+  const chat = query({
+    prompt: silence,
+    options: { cwd, env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE, settingSources: ['user'], permissionMode: 'default' },
+  });
+  try {
+    return toModels(await chat.supportedModels());
+  } finally {
+    letGo?.();
+    chat.close();
+  }
+}
+
+export function toModels(rows) {
+  const shape = (row) => ({
+    value: row.value === 'default' ? '' : row.value,
+    name: row.displayName,
+    description: row.description ?? '',
+    efforts: row.supportsEffort ? (row.supportedEffortLevels ?? []) : [],
+    older: row.overflow === true,
+  });
+  const usual = rows.find((row) => row.value === 'default');
+  const same = rows.find((row) => row !== usual && row.resolvedModel === usual?.resolvedModel);
+  const models = rows.filter((row) => row !== usual).map(shape);
+  if (usual) {
+    models.unshift({ ...shape(usual), name: same ? `Default (${same.displayName})` : 'Default', description: same?.description ?? usual.description ?? '' });
+  }
+  return models;
+}
+
 export class Account {
   #onChange;
   #login = null;

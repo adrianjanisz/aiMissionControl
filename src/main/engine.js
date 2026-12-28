@@ -1,9 +1,14 @@
 // Runs the agents. Each one is a long-lived Claude Code conversation in its own folder.
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { isInside } from './deleting.js';
 import { clip, describeTool, requestDetail, resultText } from './describe.js';
 
 export const MODES = ['default', 'acceptEdits', 'plan'];
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+// Until Claude has said which models the account has.
+const ONLY_DEFAULT = [{ value: '', name: 'Default', description: 'Your account’s usual model', efforts: EFFORTS, older: false }];
 
 const OUTPUT_LIMIT = 8_000; // characters of a tool's output kept in the transcript
 const IDLE_CLOSE = 5 * 60_000; // a quiet agent's process is closed after this, and resumed on the next message
@@ -44,26 +49,32 @@ export class Engine extends EventEmitter {
   #saves;
   #makeFolder;
   #trustFolder;
+  #disk;
   #options;
   #idleClose;
+  #closingTime;
+  #models = ONLY_DEFAULT;
 
   /**
    * query        the SDK's query(), or a stand-in for tests
    * saves        see saves.js
    * makeFolder   (name) => new folder path
    * trustFolder  (cwd) => may this folder's own Claude settings be used?
+   * disk         what deleting may do: { isOwn(folder), count(folder), claudeFiles(sessions, folderGone), trash(path) }
    * options      passed on to every query (env, executable)
    *
    * Emits 'event' with the events in docs/CONTRACT.md, and 'signed-out'.
    */
-  constructor({ query, saves, makeFolder, trustFolder = async () => true, options = {}, idleClose = IDLE_CLOSE }) {
+  constructor({ query, saves, makeFolder, trustFolder = async () => true, disk = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
     this.#query = query;
     this.#saves = saves;
     this.#makeFolder = makeFolder;
     this.#trustFolder = trustFolder;
+    this.#disk = disk;
     this.#options = options;
     this.#idleClose = idleClose;
+    this.#closingTime = closingTime;
     for (const saved of saves.loadAgents()) this.#restore(saved);
   }
 
@@ -73,17 +84,29 @@ export class Engine extends EventEmitter {
 
   transcript = (id) => this.#items(this.#get(id));
 
-  async create({ name = '', prompt = '', cwd = '', mode = 'default', model = '' }) {
+  models = () => this.#models;
+
+  setModels(models) {
+    this.#models = models.length ? models : ONLY_DEFAULT;
+    this.emit('event', { type: 'models' });
+  }
+
+  async create({ name = '', prompt = '', cwd = '', mode = 'default', model = '', effort = '' }) {
     const text = prompt.trim();
     const title = clip(name.replace(/\s+/g, ' ').trim() || text.split('\n')[0].trim() || 'New agent', 60);
     if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
+    this.#checkEffort(this.#model(model), effort);
+    if (cwd && [...this.#agents.values()].some((other) => other.leaving && isInside(cwd, other.cwd))) {
+      throw new Error('That folder is being deleted right now.');
+    }
     const trusted = cwd ? await this.#trustFolder(cwd) : true;
     const folder = cwd || (await this.#makeFolder(title));
     const sharing = [...this.#agents.values()].find((other) => other.cwd.toLowerCase() === folder.toLowerCase());
 
     const now = Date.now();
     const agent = this.#blank({
-      id: randomUUID(), name: title, cwd: folder, mode, model, trusted, createdAt: now, updatedAt: now, turns: 0, sessionId: '',
+      id: randomUUID(), name: title, cwd: folder, made: !cwd, mode, model, effort, trusted,
+      createdAt: now, updatedAt: now, turns: 0, sessionId: '', sessions: [],
     });
     agent.items = [];
     this.#agents.set(agent.id, agent);
@@ -99,6 +122,7 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const message = String(text).trim();
     if (!message) return;
+    if (agent.leaving) throw new Error('This chat is being deleted.');
     this.#put(agent, { id: randomUUID(), kind: 'user', text: message, at: Date.now() });
     clearTimeout(agent.idleTimer);
     agent.live ??= this.#start(agent);
@@ -146,14 +170,74 @@ export class Engine extends EventEmitter {
     if (agent.state === 'done') this.#set(agent, { state: 'idle', activity: '' });
   }
 
-  remove(id) {
+  /** From the next reply on. */
+  async setModel(id, model) {
     const agent = this.#get(id);
-    this.#agents.delete(id);
-    this.#dismiss(agent, 'The user closed this chat.');
+    const { efforts } = this.#model(model);
+    await agent.live?.query.setModel(model || undefined);
+    agent.model = model;
+    if (agent.effort && !efforts.includes(agent.effort)) await this.#applyEffort(agent, '');
+    this.#changed(agent);
+  }
+
+  /** From the next reply on. */
+  async setEffort(id, effort) {
+    const agent = this.#get(id);
+    this.#checkEffort(this.#models.find((entry) => entry.value === agent.model), effort);
+    await this.#applyEffort(agent, effort);
+    this.#changed(agent);
+  }
+
+  /** What remove() would take with it. */
+  async removal(id) {
+    const agent = this.#get(id);
+    const made = agent.made && (await this.#disk.isOwn(agent.cwd));
+    const shared = [...this.#agents.values()].some((other) => other !== agent && isInside(other.cwd, agent.cwd));
+    return { folder: agent.cwd, made, shared, files: made ? await this.#disk.count(agent.cwd) : 0 };
+  }
+
+  /** Deletes the chat for good, and the folder too if the app made it and the user wants that. */
+  remove(id, { folder = false } = {}) {
+    const agent = this.#get(id);
+    agent.leaving ??= this.#leave(agent, folder === true).finally(() => {
+      agent.leaving = null;
+    });
+    return agent.leaving;
+  }
+
+  async #leave(agent, withFolder) {
+    const { made, shared } = await this.removal(agent.id);
+    if (withFolder && (!made || shared)) throw new Error('That folder has to stay. Nothing was deleted.');
+    const wasLive = agent.live !== null;
     this.#close(agent);
+    if (agent.state === 'working') this.#stopped(agent);
+
+    // The folder goes first: it is the part that can fail, and then the chat is still there.
+    if (withFolder) {
+      await this.#disk.trash(agent.cwd).catch(() => {
+        throw new Error('The folder could not be deleted. Close anything that has it open and try again. Nothing was deleted.');
+      });
+    }
+    const forget = async () => {
+      const files = await this.#disk.claudeFiles(agent.sessions, withFolder);
+      for (const file of files) await this.#disk.trash(file);
+      return files.length;
+    };
+    try {
+      await forget();
+      if (wasLive) {
+        // Claude Code can write a last line while it closes.
+        await new Promise((done) => setTimeout(done, this.#closingTime));
+        await forget();
+      }
+      const saved = this.#saves.release(agent.id);
+      if (saved) await this.#disk.trash(saved);
+    } catch {
+      throw new Error('Part of this chat could not be deleted. Try again in a moment.');
+    }
+    this.#agents.delete(agent.id);
     this.#saves.saveAgents(this.#saved);
-    this.#saves.setAside(id);
-    this.emit('event', { type: 'removed', id });
+    this.emit('event', { type: 'removed', id: agent.id });
   }
 
   folder = (id) => this.#get(id).cwd;
@@ -163,6 +247,24 @@ export class Engine extends EventEmitter {
   shutdown() {
     for (const agent of this.#agents.values()) this.#close(agent);
     this.#saves.flush();
+  }
+
+  // ---- Models ----
+
+  #model(value) {
+    const model = this.#models.find((entry) => entry.value === value);
+    if (!model) throw new Error('That model is not available on your account.');
+    return model;
+  }
+
+  #checkEffort(model, effort) {
+    // A chat can still hold a model that is no longer listed; then Claude decides what it accepts.
+    if (effort && !(model?.efforts ?? EFFORTS).includes(effort)) throw new Error('That model does not have this effort level.');
+  }
+
+  async #applyEffort(agent, effort) {
+    await agent.live?.query.applyFlagSettings({ effortLevel: effort || null });
+    agent.effort = effort;
   }
 
   // ---- State ----
@@ -183,6 +285,7 @@ export class Engine extends EventEmitter {
       helpers: new Map(),
       live: null, // the running query
       idleTimer: null,
+      leaving: null, // set while it is being deleted
     };
   }
 
@@ -192,12 +295,15 @@ export class Engine extends EventEmitter {
       name: saved.name,
       cwd: saved.cwd,
       mode: MODES.includes(saved.mode) ? saved.mode : 'default',
+      made: saved.made === true,
       model: saved.model ?? '',
+      effort: EFFORTS.includes(saved.effort) ? saved.effort : '',
       trusted: saved.trusted === true,
       createdAt: saved.createdAt,
       updatedAt: saved.updatedAt,
       turns: saved.turns ?? 0,
       sessionId: saved.sessionId ?? '',
+      sessions: saved.sessions ?? [saved.sessionId].filter(Boolean),
     });
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
@@ -213,13 +319,16 @@ export class Engine extends EventEmitter {
       id: agent.id,
       name: agent.name,
       cwd: agent.cwd,
+      made: agent.made,
       mode: agent.mode,
       model: agent.model,
+      effort: agent.effort,
       trusted: agent.trusted,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
       turns: agent.turns,
       sessionId: agent.sessionId,
+      sessions: agent.sessions,
       state: agent.state,
     }));
 
@@ -233,6 +342,7 @@ export class Engine extends EventEmitter {
       activity: pending ? pending.activity : agent.activity,
       mode: agent.mode,
       model: agent.model,
+      effort: agent.effort,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
       helpers: [...agent.helpers.values()],
@@ -298,7 +408,9 @@ export class Engine extends EventEmitter {
         stderr: (text) => {
           live.errors = (live.errors + text).slice(-2_000);
         },
-        ...(agent.model && { model: agent.model }),
+        // Said out loud even for the default, so a resumed chat does not fall back to a model it used earlier.
+        model: agent.model || 'default',
+        ...(agent.effort && { effort: agent.effort }),
         ...(agent.sessionId && { resume: agent.sessionId }),
       },
     });
@@ -417,6 +529,7 @@ export class Engine extends EventEmitter {
   #receive(agent, live, message) {
     if (message.session_id && !message.parent_tool_use_id && message.session_id !== agent.sessionId) {
       agent.sessionId = message.session_id;
+      if (!agent.sessions.includes(message.session_id)) agent.sessions.push(message.session_id);
       this.#saves.saveAgents(this.#saved);
     }
     switch (message.type) {
