@@ -249,3 +249,41 @@ test('a chat made here opens in the Claude app as the same chat, under its own n
   assert.deepEqual(texts(id), ['Go', 'Done.', 'Longer please']);
   engine.shutdown();
 });
+
+test('a hidden chat stays off the map, also after a restart, until it is shown again', async () => {
+  const chats = fakeChats();
+  const first = setup({ chats });
+  chats.add('a', 'Slip app');
+  await first.engine.syncChats(chats.list());
+  first.engine.hide('a');
+  assert.deepEqual(first.events.slice(-2), [{ type: 'removed', id: 'a' }, { type: 'hidden' }]);
+  first.engine.shutdown();
+
+  const again = setup({ chats, dir: first.dir });
+  chats.write('a', 'user', 'Go on');
+  await again.engine.syncChats(chats.list());
+  assert.deepEqual(again.names(), []);
+  assert.deepEqual(again.events, []);
+  assert.deepEqual(again.engine.hidden(), [{ id: 'a', name: 'Slip app', cwd: folder }]);
+  again.engine.unhide('a');
+  assert.deepEqual(again.names(), ['Slip app']);
+  await again.engine.watch('a');
+  assert.equal(again.texts('a').at(-1), 'Go on');
+
+  await again.engine.send('a', 'Work');
+  assert.throws(() => again.engine.hide('a'), /still working/);
+  again.engine.shutdown();
+});
+
+test('deleting a chat that is only hidden elsewhere updates the list of hidden ones', async () => {
+  const { engine, chats, events } = setup();
+  chats.add('a', 'Slip app');
+  await engine.syncChats(chats.list());
+  engine.hide('a');
+  events.length = 0;
+  chats.lose('a');
+  await engine.syncChats(chats.list());
+  assert.deepEqual(events, [{ type: 'hidden' }]);
+  assert.deepEqual(engine.hidden(), []);
+  engine.shutdown();
+});

@@ -93,6 +93,9 @@ const calls = {
   models: () => engine.models(),
   setModel: (id, model) => engine.setModel(text(id, 100), text(model, 100)),
   setEffort: (id, effort) => engine.setEffort(text(id, 100), text(effort, 20)),
+  hide: (id) => engine.hide(text(id, 100)),
+  hidden: () => engine.hidden(),
+  unhide: (id) => engine.unhide(text(id, 100)),
   removal: (id) => engine.removal(text(id, 100)),
   remove: (id, choice) => engine.remove(text(id, 100), { folder: choice?.folder === true }),
   async pickFolder() {

@@ -198,11 +198,17 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   function openMenu() {
     const rename = button({ class: 'menu-item', onclick: startRename }, 'Rename', h('span', { class: 'key' }, 'F2'));
     const remove = button({ class: 'menu-item danger', onclick: confirmDelete }, 'Delete chat');
-    menu.replaceChildren(rename, remove);
+    const hide = button({ class: 'menu-item', title: 'The chat itself stays. You can bring it back from the title bar.', onclick: hideIt }, 'Hide from map');
+    menu.replaceChildren(rename, hide, remove);
     menu.hidden = false;
     more.setAttribute('aria-expanded', 'true');
     if (deletions.has(current)) confirmDelete();
     else rename.focus();
+  }
+
+  function hideIt() {
+    closeMenu();
+    attempt('Could not hide it', (id) => bridge.hide(id));
   }
 
   function confirmDelete() {

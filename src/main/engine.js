@@ -261,6 +261,27 @@ export class Engine extends EventEmitter {
     this.#changed(agent);
   }
 
+  /** Takes an agent off the map without touching its chat. */
+  hide(id) {
+    const agent = this.#get(id);
+    if (agent.state === 'working') throw new Error('It is still working. Wait until it is done, or stop it first.');
+    agent.hidden = true;
+    this.#close(agent);
+    this.#saves.saveAgents(this.#saved);
+    this.emit('event', { type: 'removed', id });
+    this.emit('event', { type: 'hidden' });
+  }
+
+  hidden = () =>
+    [...this.#agents.values()].filter((agent) => agent.hidden && !agent.archived).map(({ id, name, cwd }) => ({ id, name, cwd }));
+
+  unhide(id) {
+    const agent = this.#get(id);
+    agent.hidden = false;
+    this.#changed(agent, agent.updatedAt);
+    this.emit('event', { type: 'hidden' });
+  }
+
   /** What remove() would take with it. */
   async removal(id) {
     const agent = this.#get(id);
@@ -336,7 +357,7 @@ export class Engine extends EventEmitter {
       if (!agent.imported || agent.live || agent.leaving || agent.claiming || agent.sessions.some((id) => saved.has(id))) continue;
       this.#agents.delete(agent.id);
       this.#saves.saveAgents(this.#saved);
-      this.emit('event', { type: 'removed', id: agent.id });
+      this.emit('event', agent.hidden ? { type: 'hidden' } : { type: 'removed', id: agent.id });
     }
     for (const chat of chats) {
       const agent = owners.get(chat.id);
@@ -474,6 +495,7 @@ export class Engine extends EventEmitter {
       shared: false, // other Claude windows can have it open
       elsewhere: '', // what one of them is doing with it: '' | busy | waiting
       archived: false,
+      hidden: false, // the user took it off the map
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
@@ -511,6 +533,7 @@ export class Engine extends EventEmitter {
       sessions: saved.sessions ?? [saved.sessionId].filter(Boolean),
       imported: saved.imported === true,
       shared: saved.shared === true,
+      hidden: saved.hidden === true,
       title: saved.title ?? '',
       oldTitle: saved.oldTitle ?? '',
       // Everything up to then is already in the transcript. An imported one has none until it is read.
@@ -543,6 +566,7 @@ export class Engine extends EventEmitter {
       sessions: agent.sessions,
       imported: agent.imported,
       shared: agent.shared,
+      hidden: agent.hidden,
       title: agent.title,
       oldTitle: agent.oldTitle,
       syncedAt: agent.syncedAt,
@@ -907,7 +931,7 @@ export class Engine extends EventEmitter {
 }
 
 /** Not on the map. */
-const isAway = (agent) => agent.archived;
+const isAway = (agent) => agent.archived || agent.hidden;
 
 function permissionView(id, tool, input, context, cwd) {
   const { ask } = describeTool(tool, input, cwd);

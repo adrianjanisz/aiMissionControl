@@ -35,6 +35,7 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
   const listeners = new Set();
   const agents = new Map();
   const items = new Map();
+  const hidden = new Map();
   let serial = 0;
   let auth = { state: signedIn ? 'in' : 'out', message: '' };
   let speech = { state: speechState, progress: 0, size: 412_000_000, message: '' };
@@ -243,6 +244,19 @@ export function createMockBridge({ count = 7, live = true, signedIn = true, spee
       const n = [...agents.keys()].indexOf(id);
       const made = n % 3 !== 2;
       return { folder: made ? agents.get(id).cwd : 'C:\\Users\\you\\Desktop\\chem-lab', made, shared: n === 3, claude: !made, files: n === 4 ? 0 : 3 + n * 4 };
+    },
+    async hide(id) {
+      hidden.set(id, agents.get(id));
+      agents.delete(id);
+      emit({ type: 'removed', id });
+      emit({ type: 'hidden' });
+    },
+    hidden: async () => [...hidden.values()].map(({ id, name, cwd }) => ({ id, name, cwd })),
+    async unhide(id) {
+      agents.set(id, hidden.get(id));
+      hidden.delete(id);
+      emit({ type: 'agent', agent: agents.get(id) });
+      emit({ type: 'hidden' });
     },
     async markSeen(id) {
       if (agents.get(id)?.status === 'done') patch(id, { status: 'idle', activity: '' });

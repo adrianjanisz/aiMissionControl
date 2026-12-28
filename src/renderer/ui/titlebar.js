@@ -8,7 +8,7 @@ const COUNTS = [
   { status: 'error', text: (n) => `${n} stopped` },
 ];
 
-export function createTitlebar({ store, onCreate }) {
+export function createTitlebar({ store, hidden, onCreate }) {
   const counts = COUNTS.map((entry) => {
     const label = h('span');
     const el = button({ class: 'count', 'data-status': entry.status, hidden: true }, icon(entry.status), label);
@@ -21,6 +21,7 @@ export function createTitlebar({ store, onCreate }) {
     { class: 'bar' },
     h('h1', { class: 'bar-name' }, icon('mark'), 'AI Mission Control'),
     h('div', { class: 'bar-counts', role: 'group', 'aria-label': 'Agents by status' }, counts.map((entry) => entry.el)),
+    hidden,
     create,
   );
 

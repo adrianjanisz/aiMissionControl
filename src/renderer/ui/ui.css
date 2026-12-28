@@ -315,6 +315,63 @@
   background: #ff8460;
 }
 
+.eh-ui .hidden {
+  position: relative;
+  flex: none;
+  margin-right: 4px;
+}
+
+.eh-ui .hidden-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 320px;
+  max-height: min(420px, 70vh);
+  overflow: hidden auto;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--hull-raised);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  font-size: 14px;
+  -webkit-app-region: no-drag;
+}
+
+.eh-ui .hidden-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eh-ui .hidden-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 6px 6px 10px;
+}
+
+.eh-ui .hidden-about {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.eh-ui .hidden-about span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eh-ui .hidden-folder {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.eh-ui .hidden-pop .problem {
+  padding: 6px 10px 8px;
+}
+
 .eh-ui .new-agent {
   display: inline-flex;
   flex: none;
