@@ -2,7 +2,7 @@
 
 export const THEME = '/music/theme.ogg';
 // The file has a second more at both ends, and flows from `end` back into `start`. See tools/music.mjs.
-const LOOP = { start: 1, end: 161 };
+const LOOP = { start: 1, end: 180.2 };
 
 // How quickly the volume follows, in seconds. After three times this long it is as good as there.
 const FIRST = 1.6;

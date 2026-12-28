@@ -5,16 +5,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const PAGE = `<!doctype html><script type="module">
-  import { LENGTH, RATE, render } from './music-score.js';
+  import { RATE, render } from './music-score.js';
   import { encode } from './ogg-opus.js';
   try {
     const sides = await render();
     // A second more at both ends. The player loops inside them, so the seam is never at the edge of the file.
     const around = sides.map((side) => {
-      const padded = new Float32Array((LENGTH + 2) * RATE);
+      const padded = new Float32Array(side.length + 2 * RATE);
       padded.set(side.subarray(-RATE));
       padded.set(side, RATE);
-      padded.set(side.subarray(0, RATE), (LENGTH + 1) * RATE);
+      padded.set(side.subarray(0, RATE), side.length + RATE);
       return padded;
     });
     await fetch('/done', { method: 'POST', body: await encode(around, 128_000) });
