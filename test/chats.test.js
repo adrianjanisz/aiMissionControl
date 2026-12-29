@@ -75,8 +75,8 @@ test('chats are listed with their folder, also when the SDK does not know it', a
   const sdk = { listSessions: async (options) => (options?.includeProgrammatic === false ? all.slice(0, 1) : all) };
   const chats = new ClaudeChats({ sdk, home });
   assert.deepEqual(await chats.list(), [
-    { id: 'a', title: 'Real title', cwd: 'C:\\one', createdAt: 5, updatedAt: 9, archived: false, byPerson: true, listed: null, before: [] },
-    { id: 'b', title: 'Guess', cwd: 'C:\\my "app"', createdAt: 8, updatedAt: 8, archived: false, byPerson: false, listed: null, before: [] },
+    { id: 'a', title: 'Real title', cwd: 'C:\\one', effort: '', createdAt: 5, updatedAt: 9, archived: false, byPerson: true, listed: null, before: [] },
+    { id: 'b', title: 'Guess', cwd: 'C:\\my "app"', effort: '', createdAt: 8, updatedAt: 8, archived: false, byPerson: false, listed: null, before: [] },
   ]);
 });
 
@@ -109,7 +109,7 @@ test('the Claude app says which chats it lists, which are archived and which are
   const { data, put, app } = claudeApp();
   assert.equal(await app.chats(), null); // nothing there: not known
   put('local_1.json', { cliSessionId: 'b', title: 'Slip app', priorCliSessionIds: ['a'] });
-  put('local_2.json', { cliSessionId: 'c', title: 'Old', createdAt: 77, isArchived: true });
+  put('local_2.json', { cliSessionId: 'c', title: 'Old', effort: 'xhigh', createdAt: 77, isArchived: true });
   put('local_3.json', { title: 'Nothing said yet' });
   put('scheduled-tasks.json', '{');
   const all = ['a', 'b', 'c', 'd'].map((id) => ({ sessionId: id, summary: `First words of ${id}`, cwd: 'C:\\one', createdAt: 1, lastModified: 2 }));
@@ -120,7 +120,7 @@ test('the Claude app says which chats it lists, which are archived and which are
     ['c', 'Old', true, true, []],
     ['d', 'First words of d', false, false, []],
   ]);
-  assert.deepEqual((await chats.list()).map((chat) => chat.createdAt), [1, 77, 1]);
+  assert.deepEqual((await chats.list()).map((chat) => [chat.createdAt, chat.effort]), [[1, ''], [77, 'xhigh'], [1, '']]);
   put('local_1.json', '{"half":'); // being written right now
   assert.equal(await app.chats(), null);
   put('local_1.json', { cliSessionId: 'b', title: 'Renamed', priorCliSessionIds: ['a'] });

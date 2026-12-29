@@ -1585,14 +1585,9 @@
   min-width: 0;
 }
 
-.eh-ui :is(.model-name, .model-words.plain) {
+.eh-ui .model-name {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-/* Short of room, "Default effort" is cut off, while an effort someone chose stays whole. */
-.eh-ui .model-words.plain {
-  display: block;
 }
 
 .eh-ui .model-level {

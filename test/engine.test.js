@@ -7,6 +7,7 @@ import { claudeFiles, countFiles, isOwnFolder } from '../src/main/deleting.js';
 import { Engine } from '../src/main/engine.js';
 import { makeFolder, renameEmptyFolder } from '../src/main/folders.js';
 import { Saves } from '../src/main/saves.js';
+import { EFFORTS, nearestEffort } from '../src/renderer/efforts.js';
 import { delta, fakeClaude, ok, open, says, start, tick } from './fakes.js';
 
 function setup({ dir = mkdtempSync(path.join(tmpdir(), 'eh-test-')), ...rest } = {}) {
@@ -307,9 +308,12 @@ test('the model and effort can change mid-chat and are kept', async () => {
   const { id } = await engine.create({ prompt: 'Go', effort: 'max' });
   assert.deepEqual([runs[0].options.model, runs[0].options.effort], ['default', 'max']);
   await engine.setModel(id, 'sonnet');
-  assert.deepEqual([runs[0].models, runs[0].efforts], [['sonnet'], [null]]); // sonnet has no max here
-  assert.equal(engine.list()[0].effort, '');
-  await engine.setEffort(id, 'high');
+  assert.deepEqual([runs[0].models, runs[0].efforts], [['sonnet'], ['high']]); // sonnet has no max here
+  assert.equal(engine.list()[0].effort, 'high');
+  await engine.setModel(id, 'old'); // has no levels, so the choice waits for a model that does
+  await assert.rejects(engine.setEffort(id, 'low'), /effort level/);
+  await engine.setModel(id, 'sonnet');
+  assert.deepEqual(runs[0].efforts, ['high', null, 'high']);
   await assert.rejects(engine.setEffort(id, 'max'), /effort level/);
   await assert.rejects(engine.setModel(id, 'nope'), /not available/);
   await assert.rejects(engine.create({ prompt: 'x', model: 'old', effort: 'low' }), /effort level/);
@@ -319,6 +323,17 @@ test('the model and effort can change mid-chat and are kept', async () => {
   again.engine.send(id, 'More');
   assert.deepEqual([again.runs[0].options.model, again.runs[0].options.effort], ['sonnet', 'high']);
   again.engine.shutdown();
+});
+
+test('effort is medium until somebody chooses', async () => {
+  const { engine, runs } = setup();
+  await engine.create({ prompt: 'Go' });
+  assert.equal(engine.list()[0].effort, 'medium');
+  assert.equal(runs[0].options.effort, 'medium');
+  engine.shutdown();
+  assert.equal(nearestEffort('xhigh', ['low', 'medium', 'high', 'max']), 'high');
+  assert.equal(nearestEffort('low', ['high', 'max']), 'high');
+  assert.equal(nearestEffort('', EFFORTS), 'medium');
 });
 
 test("an untrusted folder's own settings are left out", async () => {

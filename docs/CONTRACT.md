@@ -39,7 +39,7 @@ interface Agent {
   canOpen: boolean;        // there is a saved chat, so openInClaude can work
   mode: 'default' | 'acceptEdits' | 'plan';
   model: string;           // a Model.value. '' means the account default
-  effort: Effort;          // '' means the model's own default
+  effort: Effort;          // always a level, also while the model has none to choose from
   createdAt: number;       // ms
   updatedAt: number;       // ms
   helpers: { id: string; name: string; status: 'working' | 'done' | 'error' }[]; // subagents, drawn as moons
@@ -48,13 +48,13 @@ interface Agent {
   turns: number;
 }
 
-type Effort = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 interface Model {
   value: string;           // '' is the account default and always comes first
   name: string;            // "Default (Opus 5.6)", "Sonnet 5.6"
   description: string;     // "Most efficient for simpler tasks"
-  efforts: Effort[];       // levels it accepts, without ''. Empty: no effort control
+  efforts: Effort[];       // levels it accepts. Empty: no effort control
   older: boolean;          // keep these behind the current ones
 }
 
@@ -101,7 +101,7 @@ respond(id, pendingId, response): Promise<void>
 rename(id, name): Promise<void>
 setMode(id, mode): Promise<void>
 models(): Promise<Model[]>           // only the default until the user is signed in; ask again on { type: 'models' }
-setModel(id, model): Promise<void>   // from the next reply on. Resets effort to '' if the new model lacks that level
+setModel(id, model): Promise<void>   // from the next reply on. Without the current effort level it gets the next lower one
 setEffort(id, effort): Promise<void> // from the next reply on
 markSeen(id): Promise<void>          // done -> idle
 hide(id): Promise<void>              // off the map ({ type: 'removed' }), the chat stays
@@ -161,6 +161,8 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - Side chats (`spawnedFrom.btw`) are left out, as in the app's own list, until they are moved out there (`lineageDetached`).
 - A chat leaves the map when it is archived there, or was `listed` there and no longer is. Never seen there (made in a
   terminal, say) means it stays.
+- `effort` follows the Claude app's level whenever that changes (`appEffort` is the last one seen), so whichever app it was
+  changed in last counts. The app is not told about a change made here. Without a level from anywhere it is medium.
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.

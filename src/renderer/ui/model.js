@@ -1,8 +1,9 @@
 // Which Claude model an agent runs on and how hard it thinks: the list on offer, and the button that opens it.
+import { EFFORTS, USUAL_EFFORT } from '../efforts.js';
 import { button, h, icon, setText } from './dom.js';
 import { effortWord, modelWord } from './words.js';
 
-const ONLY_DEFAULT = [{ value: '', name: 'Default', description: '', efforts: [], older: false }];
+const ONLY_DEFAULT = [{ value: '', name: 'Default', description: '', efforts: EFFORTS, older: false }];
 
 /** The models on offer, shared by the panel and the form. Keeps the last list that worked. */
 export function createModels({ store, bridge }) {
@@ -81,7 +82,7 @@ export function createModelPicker({ models, look, onModel, onEffort }) {
     note,
   );
 
-  let pick = { model: '', effort: '', busy: false };
+  let pick = { model: '', effort: USUAL_EFFORT, busy: false };
   let side = null; // where the popover went when it opened, so it does not jump about while open
   let drawnModels = '';
   let drawnLevels = '';
@@ -125,7 +126,7 @@ export function createModelPicker({ models, look, onModel, onEffort }) {
       drawnLevels = key;
       const held = levels.contains(document.activeElement);
       levels.replaceChildren(
-        ...(offered.length ? ['', ...offered] : []).map((value) =>
+        ...offered.map((value) =>
           button({ class: 'segment', role: 'menuitemradio', tabindex: -1, 'data-value': value, onclick: () => choose('effort', value, onEffort) }, effortWord(value)),
         ),
       );
@@ -135,16 +136,15 @@ export function createModelPicker({ models, look, onModel, onEffort }) {
     levels.hidden = !offered.length;
     none.hidden = !levels.hidden;
     setText(none, found ? `${modelWord(found, models.list)} has no effort setting.` : '');
-    effort.hidden = !offered.length && (!found || models.list.length === 1);
+    effort.hidden = !offered.length && !found;
   }
 
   function draw() {
     const found = models.find(pick.model);
     const model = found ? modelWord(found, models.list) : pick.model;
-    const word = pick.effort ? effortWord(pick.effort) : found?.efforts.length ? 'Default effort' : '';
+    const word = found && !found.efforts.length ? '' : effortWord(pick.effort);
     setText(name, model);
     setText(level, word && `· ${word}`);
-    words.classList.toggle('plain', !pick.effort);
     opener.setAttribute('aria-label', `Model and effort: ${[found?.name ?? pick.model, word].filter(Boolean).join(', ')}`);
     drawModels(found);
     drawLevels(found);

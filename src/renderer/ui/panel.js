@@ -283,7 +283,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     claude.setAttribute('aria-busy', String(opening.has(it.id)));
     setText(claudeWord, opening.has(it.id) ? 'Opening…' : 'Open in Claude');
     if (mode.value !== it.mode) mode.value = it.mode;
-    picker.set({ model: it.model ?? '', effort: it.effort ?? '', busy: isRunning(it) });
+    picker.set({ model: it.model ?? '', effort: it.effort, busy: isRunning(it) });
     deletion?.setBusy(isRunning(it));
     composer.setStatus(it.status, it.elsewhere);
     transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null);

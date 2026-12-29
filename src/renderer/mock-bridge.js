@@ -1,7 +1,8 @@
 // Fake agents that behave like real ones, for `npm run demo` and the harness pages. Never talks to Claude.
+import { EFFORTS, USUAL_EFFORT, nearestEffort } from './efforts.js';
+
 const MIN = 60_000;
 
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODELS = [
   { value: '', name: 'Default (Opus 5.6)', description: 'For complex work and everyday tasks', efforts: EFFORTS, older: false },
   { value: 'opus', name: 'Opus 5.6', description: 'For complex work and everyday tasks', efforts: EFFORTS, older: false },
@@ -77,7 +78,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       canOpen: true,
       mode: 'default',
       model: '',
-      effort: '',
+      effort: USUAL_EFFORT,
       createdAt: now - (40 - serial) * MIN,
       updatedAt: now,
       helpers: [],
@@ -207,7 +208,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       return structuredClone(items.get(id) ?? []);
     },
     watch: async () => {},
-    async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = '' }) {
+    async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = USUAL_EFFORT }) {
       const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0, canOpen: false });
       if (cwd) agents.get(id).cwd = cwd;
       items.set(id, []);
@@ -239,7 +240,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     models: async () => structuredClone(MODELS),
     async setModel(id, model) {
       const efforts = MODELS.find((entry) => entry.value === model).efforts;
-      patch(id, { model, effort: efforts.includes(agents.get(id).effort) ? agents.get(id).effort : '' });
+      patch(id, { model, effort: nearestEffort(agents.get(id).effort, efforts) });
     },
     setEffort: async (id, effort) => patch(id, { effort }),
     async removal(id) {

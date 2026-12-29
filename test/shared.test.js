@@ -30,7 +30,7 @@ function fakeChats() {
       entry.chat.updatedAt = time;
     },
     add(id, title, extra = {}) {
-      saved.set(id, { chat: { id, title, cwd: folder, createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
+      saved.set(id, { chat: { id, title, cwd: folder, effort: '', createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
       chats.write(id, 'user', 'Build the slip app', Date.now() - DAY);
       chats.write(id, 'assistant', [{ type: 'text', text: 'Built.' }], Date.now() - DAY + 1000);
     },
@@ -318,6 +318,46 @@ test('what happened in the Claude app while this one was closed is there when it
   await third.engine.syncChats(chats.list());
   assert.deepEqual(third.names().sort(), ['Chat c', 'Made there', 'New name']);
   third.engine.shutdown();
+});
+
+test('effort follows whichever app it was changed in last', async () => {
+  const { engine, chats, dir, runs } = setup();
+  chats.add('a', 'Slip app', { effort: 'xhigh' });
+  chats.add('b', 'From a terminal');
+  const levels = (from = engine) => from.list().map((agent) => agent.effort);
+  await engine.syncChats(chats.list());
+  assert.deepEqual(levels(), ['xhigh', 'medium']);
+  await engine.setEffort('a', 'low');
+  await engine.syncChats(chats.list()); // the app still says what it said before
+  assert.deepEqual(levels(), ['low', 'medium']);
+  await engine.send('a', 'Go on');
+  await tick();
+  assert.equal(runs[0].options.effort, 'low');
+  runs[0].say({ ...ok, session_id: 'a' });
+  await tick();
+  engine.shutdown();
+
+  chats.change('a', { effort: 'high' });
+  const again = setup({ chats, dir });
+  assert.deepEqual(levels(again.engine), ['low', 'medium']);
+  await again.engine.syncChats(chats.list());
+  assert.deepEqual(levels(again.engine), ['high', 'medium']);
+  again.engine.shutdown();
+});
+
+test('a chat made here keeps its effort when the Claude app first opens it', async () => {
+  const { engine, chats, runs } = setup({ closingTime: 5 });
+  const { id } = await engine.create({ prompt: 'Go', effort: 'low' });
+  runs[0].say({ ...ok, session_id: 'own-1' });
+  await tick();
+  chats.add('own-1', 'Go', { effort: 'high' });
+  await engine.openInClaude(id);
+  await engine.syncChats(chats.list());
+  assert.equal(engine.list()[0].effort, 'low');
+  chats.change('own-1', { effort: 'max' });
+  await engine.syncChats(chats.list());
+  assert.equal(engine.list()[0].effort, 'max');
+  engine.shutdown();
 });
 
 test('not knowing what the Claude app lists never takes a chat away', async () => {

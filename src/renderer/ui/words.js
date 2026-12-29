@@ -26,7 +26,7 @@ export const MODES = [
   },
 ];
 
-const EFFORT_WORDS = { '': 'Default', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+const EFFORT_WORDS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra', max: 'Max' };
 
 export const effortWord = (effort) => EFFORT_WORDS[effort] ?? effort;
 

@@ -19,7 +19,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/AI Mission Control`.
 - **New agent** only asks for settings, then opens an empty chat. Leave the name blank and your first message names the agent and its new folder.
 - Agents ask before they change files or run commands, unless you switch that agent to "Edit files freely".
-- Pick the Claude model and effort per chat, when you launch it or later under the message box.
+- Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
 - Closing the window while agents are working keeps them running in the tray.
 - Chats are saved in `%APPDATA%/AI Mission Control` and carry on after a restart.
 - **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
@@ -32,7 +32,7 @@ Your Claude Code chats are on the map too, whether they started in the Claude ap
 - The map catches up every time you open it: chats you used or made elsewhere are there, and ones you archived or deleted in the Claude app are gone. Only chats you hid yourself stay hidden.
 - **Open in Claude** shows a chat from here in the Claude app. Chats made here only appear there once you do.
 - While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done.
-- A name you change here may not change in the Claude app.
+- Chats from the Claude app keep the effort they have there. A name or effort you change here may not change there.
 - Deleting one of these chats deletes its messages for both. The Claude app may still list it.
 - Side chats stay in the chat you opened them from, so they are not on the map.
 - Chats from the Chat tab of the Claude app live on claude.ai and are not included.

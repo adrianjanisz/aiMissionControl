@@ -1,5 +1,6 @@
 // The new-agent form: only settings. It opens an empty chat, and the first message is written there.
 // Closing it keeps everything that was filled in.
+import { USUAL_EFFORT, nearestEffort } from '../efforts.js';
 import { button, explain, h, icon, setText } from './dom.js';
 import { createModelPicker } from './model.js';
 import { MODES } from './words.js';
@@ -9,9 +10,9 @@ const MODEL_KEY = 'mission-control.model';
 function savedModel() {
   try {
     const { model, effort } = JSON.parse(localStorage.getItem(MODEL_KEY)) ?? {};
-    return { model: String(model ?? ''), effort: String(effort ?? '') };
+    return { model: String(model ?? ''), effort: String(effort || USUAL_EFFORT) };
   } catch {
-    return { model: '', effort: '' };
+    return { model: '', effort: USUAL_EFFORT };
   }
 }
 
@@ -43,8 +44,8 @@ export function createForm({ bridge, models, onCreated }) {
   /** The model and effort to start with: `wanted`, as far as it is on offer now. */
   function offered() {
     const model = models.find(wanted.model);
-    if (!model) return { model: '', effort: '' };
-    return { model: model.value, effort: model.efforts.includes(wanted.effort) ? wanted.effort : '' };
+    if (!model) return { model: '', effort: wanted.effort };
+    return { model: model.value, effort: nearestEffort(wanted.effort, model.efforts) };
   }
 
   function want(next) {

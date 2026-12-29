@@ -33,7 +33,7 @@ export class ClaudeChats {
 
   /**
    * Every chat there is. byPerson: not started by a program. listed: the Claude app shows it, or null when that is
-   * not known. before: ids of older copies of the same chat, which are left out. So are side chats.
+   * not known. effort: what it is on there, or ''. before: ids of older copies of the same chat, which are left out. So are side chats.
    */
   async list() {
     const [all, own, inApp] = await Promise.all([
@@ -51,6 +51,7 @@ export class ClaudeChats {
           id: entry.sessionId,
           title: entry.customTitle || there?.title || entry.summary || '',
           cwd: entry.cwd ?? (await this.#folderOf(entry.sessionId)),
+          effort: there?.effort ?? '',
           createdAt: there?.createdAt || entry.createdAt || entry.lastModified, // a copy starts with its original's date
           updatedAt: entry.lastModified,
           archived: entry.archived === true || there?.archived === true,

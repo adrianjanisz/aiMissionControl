@@ -2,13 +2,13 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
 import { isInside } from './deleting.js';
 import { clip, describeTool, requestDetail, resultText } from './describe.js';
 import { itemsFromRows, lastTime, rowsAfter } from './history.js';
 import { nameFromPrompt } from './naming.js';
 
 export const MODES = ['default', 'acceptEdits', 'plan'];
-export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 // Until Claude has said which models the account has.
 const ONLY_DEFAULT = [{ value: '', name: 'Default', description: 'Your account’s usual model', efforts: EFFORTS, older: false }];
@@ -126,7 +126,8 @@ export class Engine extends EventEmitter {
     const known = clip(name.replace(/\s+/g, ' ').trim() || nameFromPrompt(text), 60);
     const title = known || 'New agent';
     if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
-    this.#checkEffort(this.#model(model), effort);
+    const { efforts } = this.#model(model);
+    if (effort) this.#checkEffort(efforts, effort);
     if (cwd && [...this.#agents.values()].some((other) => other.leaving && isInside(cwd, other.cwd))) {
       throw new Error('That folder is being deleted right now.');
     }
@@ -136,7 +137,7 @@ export class Engine extends EventEmitter {
 
     const now = Date.now();
     const agent = this.#blank({
-      id: randomUUID(), name: title, unnamed: !known, cwd: folder, made: !cwd, mode, model, effort, trusted,
+      id: randomUUID(), name: title, unnamed: !known, cwd: folder, made: !cwd, mode, model, effort: nearestEffort(effort, efforts), trusted,
       createdAt: now, updatedAt: now, turns: 0, sessionId: '', sessions: [], syncedAt: now,
     });
     agent.items = [];
@@ -249,14 +250,14 @@ export class Engine extends EventEmitter {
     const { efforts } = this.#model(model);
     await agent.live?.query.setModel(model || undefined);
     agent.model = model;
-    if (agent.effort && !efforts.includes(agent.effort)) await this.#applyEffort(agent, '');
+    await this.#applyEffort(agent, nearestEffort(agent.effort, efforts));
     this.#changed(agent);
   }
 
   /** From the next reply on. */
   async setEffort(id, effort) {
     const agent = this.#get(id);
-    this.#checkEffort(this.#models.find((entry) => entry.value === agent.model), effort);
+    this.#checkEffort(this.#levels(agent), effort);
     await this.#applyEffort(agent, effort);
     this.#changed(agent);
   }
@@ -411,7 +412,8 @@ export class Engine extends EventEmitter {
   #import(chat) {
     const name = clip(chat.title.replace(/\s+/g, ' ').trim(), 60) || 'Claude chat';
     const agent = this.#blank({
-      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default', model: '', effort: '',
+      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default', model: '',
+      effort: nearestEffort(chat.effort, EFFORTS), appEffort: chat.effort,
       trusted: null, // asked when it is first used here
       createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [...chat.before, chat.id],
       imported: true, shared: true, listed: chat.listed === true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
@@ -449,9 +451,21 @@ export class Engine extends EventEmitter {
       else if (archived) this.emit('event', { type: 'removed', id: agent.id });
       this.#changed(agent, chat.updatedAt);
     }
+    if (EFFORTS.includes(chat.effort) && chat.effort !== agent.appEffort && agent.state !== 'working') this.#followEffort(agent, chat.effort);
     if (!chat.title || chat.title === agent.title || chat.title === agent.oldTitle) return;
     Object.assign(agent, { title: chat.title, oldTitle: '', name: clip(chat.title.replace(/\s+/g, ' ').trim(), 60), unnamed: false });
     this.#changed(agent, chat.updatedAt);
+  }
+
+  /** Whichever app it was changed in last counts. A chat made here keeps its own level when the Claude app first opens it. */
+  #followEffort(agent, effort) {
+    const known = agent.imported || agent.appEffort;
+    agent.appEffort = effort;
+    if (known && effort !== agent.effort) {
+      this.#close(agent); // the next message opens it again with the new level
+      agent.effort = nearestEffort(effort, this.#levels(agent));
+    }
+    this.#changed(agent, agent.updatedAt);
   }
 
   /** Adds what was said in this chat elsewhere since it was last read here. */
@@ -495,13 +509,15 @@ export class Engine extends EventEmitter {
     return model;
   }
 
-  #checkEffort(model, effort) {
-    // A chat can still hold a model that is no longer listed; then Claude decides what it accepts.
-    if (effort && !(model?.efforts ?? EFFORTS).includes(effort)) throw new Error('That model does not have this effort level.');
+  /** The effort levels of its model. A chat can still hold a model that is no longer listed; then Claude decides what it accepts. */
+  #levels = (agent) => this.#models.find((entry) => entry.value === agent.model)?.efforts ?? EFFORTS;
+
+  #checkEffort(levels, effort) {
+    if (!levels.includes(effort)) throw new Error('That model does not have this effort level.');
   }
 
   async #applyEffort(agent, effort) {
-    await agent.live?.query.applyFlagSettings({ effortLevel: effort || null });
+    await agent.live?.query.applyFlagSettings({ effortLevel: this.#levels(agent).length ? effort : null });
     agent.effort = effort;
   }
 
@@ -523,6 +539,7 @@ export class Engine extends EventEmitter {
       listed: false, // the Claude app has shown it, so when it no longer does, it was deleted there
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
+      appEffort: '', // the level the Claude app last had it on
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
       activity: '',
       items: null, // read from disk when first needed
@@ -549,7 +566,8 @@ export class Engine extends EventEmitter {
       mode: MODES.includes(saved.mode) ? saved.mode : 'default',
       made: saved.made === true,
       model: saved.model ?? '',
-      effort: EFFORTS.includes(saved.effort) ? saved.effort : '',
+      effort: nearestEffort(saved.effort, EFFORTS),
+      appEffort: saved.appEffort ?? '',
       trusted: saved.trusted ?? (saved.imported ? null : false),
       createdAt: saved.createdAt,
       updatedAt: saved.updatedAt,
@@ -585,6 +603,7 @@ export class Engine extends EventEmitter {
       mode: agent.mode,
       model: agent.model,
       effort: agent.effort,
+      appEffort: agent.appEffort,
       trusted: agent.trusted,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
@@ -689,7 +708,7 @@ export class Engine extends EventEmitter {
         },
         // Said out loud even for the default, so a resumed chat does not fall back to a model it used earlier.
         model: agent.model || 'default',
-        ...(agent.effort && { effort: agent.effort }),
+        ...(this.#levels(agent).length > 0 && { effort: agent.effort }),
         ...(agent.sessionId && { resume: agent.sessionId }),
       },
     });

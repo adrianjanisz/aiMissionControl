@@ -23,7 +23,7 @@ export class ClaudeApp {
   }
 
   /**
-   * chat id -> { title, createdAt, archived, side, before }, or null when the app cannot be asked. `side` is a side chat,
+   * chat id -> { title, effort, createdAt, archived, side, before }, or null when the app cannot be asked. `side` is a side chat,
    * which the app only shows inside the chat it was opened from. `before` are the ids of older copies: going back to an
    * earlier message there starts a new file and leaves the old one behind.
    */
@@ -53,6 +53,7 @@ export class ClaudeApp {
     const entry = {
       id: typeof saved.cliSessionId === 'string' ? saved.cliSessionId : '', // none before the first message
       title: typeof saved.title === 'string' ? saved.title : '',
+      effort: typeof saved.effort === 'string' ? saved.effort : '',
       createdAt: Number.isFinite(saved.createdAt) ? saved.createdAt : 0,
       archived: saved.isArchived === true,
       side: saved.spawnedFrom?.btw === true && saved.lineageDetached !== true, // detached: moved out, so a normal chat
