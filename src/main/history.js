@@ -1,5 +1,6 @@
 // Turns a chat that Claude Code saved into the items the page shows (docs/CONTRACT.md).
 import { describeTool, resultText } from './describe.js';
+import { pictureName, splitPictures } from './pictures.js';
 
 const OUTPUT_LIMIT = 8_000; // characters of a tool's output that are kept
 
@@ -16,10 +17,9 @@ export const lastTime = (rows) => rows.reduce((last, row) => Math.max(last, time
 /** Only what was written after `time`. */
 export const rowsAfter = (rows, time) => rows.filter((row) => timeOf(row) > time);
 
-function yourWords(row) {
+function yourWords(row, content = row.message.content) {
   if (row.origin?.kind === 'task-notification') return '';
   if (row.origin?.kind === 'peer') return `From another chat: ${row.origin.body ?? ''}`.trim();
-  const { content } = row.message;
   const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content;
   return parts
     .map((part) => {
@@ -42,8 +42,9 @@ function yourWords(row) {
  * known    (id) => an item that is already shown, so a late result finds its step
  * running  the chat is being worked on, so steps without a result are still going
  * whole    these rows are everything there is, not just the newest part
+ * keep     (block, name) => the Picture an image block was saved as, or null
  */
-export function itemsFromRows(rows, { cwd = '', known = () => undefined, running = false, whole = true } = {}) {
+export function itemsFromRows(rows, { cwd = '', known = () => undefined, running = false, whole = true, keep = () => null } = {}) {
   const items = new Map();
   const put = (item) => items.set(item.id, item);
 
@@ -79,15 +80,18 @@ export function itemsFromRows(rows, { cwd = '', known = () => undefined, running
       for (const block of content) {
         if (block.type !== 'tool_result') continue;
         const step = items.get(block.tool_use_id) ?? known(block.tool_use_id);
-        if (step) put({ ...step, status: block.is_error ? 'error' : 'ok', output: resultText(block.content, OUTPUT_LIMIT) });
+        if (!step) continue;
+        const { rest, shown } = splitPictures(block.content, (image) => keep(image, pictureName(step)));
+        put({ ...step, status: block.is_error ? 'error' : 'ok', output: resultText(rest, OUTPUT_LIMIT), ...shown });
       }
       if (content.some((block) => block.type === 'tool_result')) continue;
     }
-    const text = yourWords(row);
+    const { rest, shown } = splitPictures(content, keep);
+    const text = yourWords(row, rest);
     if (/^\[Request interrupted/.test(text)) {
       if (whole) put({ id: row.uuid, kind: 'notice', tone: 'info', text: 'You stopped this turn.', at });
-    } else if (text) {
-      put({ id: row.uuid, kind: 'user', text, at });
+    } else if (text || shown.pictures) {
+      put({ id: row.uuid, kind: 'user', text, ...shown, at });
     }
   }
   return [...items.values()];

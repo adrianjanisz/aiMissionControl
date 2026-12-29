@@ -6,11 +6,14 @@ import { createToolRun } from './toolrun.js';
 const CHUNK = 50;
 const TRIM_AT = 200;
 
-function createUserMessage(block) {
+function createUserMessage(block, pictures) {
   const text = h('div', { class: 'msg-user-text' });
-  const el = h('div', { class: 'msg-user' }, h('span', { class: 'sr' }, 'You:'), text);
+  const shown = pictures.createShown({ one: [280, 210], few: [160, 96], crowd: [110, 64] });
+  const el = h('div', { class: 'msg-user' }, h('span', { class: 'sr' }, 'You:'), shown.el, text);
   const update = () => {
     const [item] = block.items.values();
+    shown.update(item);
+    text.hidden = item.text === '';
     setText(text, item.text);
     if (item.at) text.title = new Date(item.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   };
@@ -47,7 +50,8 @@ function createNotice(block) {
 const VIEWS = { user: createUserMessage, assistant: createReply, tool: createToolRun, notice: createNotice };
 const isBlank = (item) => item.kind === 'assistant' && !item.text.trim();
 
-export function createTranscript() {
+/** pictures: see createPictures in pictures.js */
+export function createTranscript(pictures) {
   const list = h('div', { class: 'talk-list' });
   const message = h('div', { class: 'talk-message', hidden: true });
   const activity = h('span');
@@ -90,7 +94,7 @@ export function createTranscript() {
   function draw(from, to) {
     const piece = document.createDocumentFragment();
     for (const block of blocks.slice(from, to)) {
-      block.view = (VIEWS[block.kind] ?? createNotice)(block);
+      block.view = (VIEWS[block.kind] ?? createNotice)(block, pictures);
       piece.append(block.view.el);
     }
     return piece;

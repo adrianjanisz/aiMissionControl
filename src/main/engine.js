@@ -9,6 +9,7 @@ import { clip, describeTool, requestDetail, resultText } from './describe.js';
 import { itemsFromRows, lastTime, rowsAfter } from './history.js';
 import { nameFromPrompt } from './naming.js';
 import { askQuietly } from './quiet.js';
+import { pictureName, splitPictures } from './pictures.js';
 
 export const MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 
@@ -47,8 +48,8 @@ function createInput() {
   let wake = () => {};
   let ended = false;
   return {
-    push(text) {
-      queue.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null });
+    push(content) {
+      queue.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
       wake();
     },
     end() {
@@ -74,6 +75,7 @@ export class Engine extends EventEmitter {
   #trustFolder;
   #disk;
   #chats;
+  #pictures;
   #options;
   #idleClose;
   #closingTime;
@@ -89,11 +91,12 @@ export class Engine extends EventEmitter {
    * trustFolder  (cwd) => may this folder's own Claude settings be used?
    * disk         what deleting may do: { isOwn(folder), count(folder), claudeFiles(sessions, folderGone), trash(path) }
    * chats        the chats Claude Code keeps on this PC, see chats.js
+   * pictures     where the pictures in the chats are kept, see pictures.js
    * options      passed on to every query (env, executable)
    *
    * Emits 'event' with the events in docs/CONTRACT.md, 'signed-out', and 'limit' with what a chat hears about the plan's limits.
    */
-  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
+  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, pictures = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
     this.#query = query;
     this.#saves = saves;
@@ -102,6 +105,7 @@ export class Engine extends EventEmitter {
     this.#trustFolder = trustFolder;
     this.#disk = disk;
     this.#chats = chats;
+    this.#pictures = pictures;
     this.#options = options;
     this.#idleClose = idleClose;
     this.#closingTime = closingTime;
@@ -109,6 +113,7 @@ export class Engine extends EventEmitter {
       askQuietly(query, { ...options, cwd, settingSources: sourcesOf(trusted) }, (chat) => chat.supportedCommands()),
     );
     for (const saved of saves.loadAgents()) this.#restore(saved);
+    this.#tidyPictures().catch((error) => console.error(`Could not tidy the pictures: ${error.message}`));
   }
 
   // ---- What the window can ask for ----
@@ -180,11 +185,14 @@ export class Engine extends EventEmitter {
     return this.#view(agent);
   }
 
-  async send(id, text) {
+  /** `pictures` are ids from addPicture(). */
+  async send(id, text, pictures = []) {
     const agent = this.#get(id);
     const message = String(text).trim();
-    if (!message) return;
+    if (!message && !pictures.length) return;
     if (whyNot(message)) throw new Error(whyNot(message));
+    const shown = pictures.map((picture) => this.#picture(agent, picture));
+    const blocks = pictures.map((picture) => this.#pictures.block(id, picture));
     if (agent.shared && agent.state !== 'working') {
       agent.claiming ??= this.#claim(agent).finally(() => {
         agent.claiming = null;
@@ -194,11 +202,12 @@ export class Engine extends EventEmitter {
     }
     if (agent.leaving) throw new Error('This chat is being deleted.');
     if (agent.unnamed) this.#nameAfter(agent, message);
-    this.#put(agent, { id: randomUUID(), kind: 'user', text: message, at: Date.now() });
-    this.#sentDraft(agent, message);
+    this.#put(agent, { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), at: Date.now() });
+    this.#sentDraft(agent, message, pictures);
     clearTimeout(agent.idleTimer);
     agent.live ??= this.#start(agent);
-    agent.live.input.push(message);
+    // Claude reads a picture best when it comes before the words about it.
+    agent.live.input.push(blocks.length ? [...blocks, ...(message ? [{ type: 'text', text: message }] : [])] : message);
     if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
   }
 
@@ -246,15 +255,59 @@ export class Engine extends EventEmitter {
   /** What was written in this chat and not sent yet. */
   draft = (id) => this.#get(id).draft;
 
-  saveDraft(id, text) {
-    this.#get(id).draft = { text, pictures: [] };
+  saveDraft(id, { text, pictures = [] }) {
+    const agent = this.#get(id);
+    agent.draft = { text, pictures: pictures.map((picture) => this.#picture(agent, picture)) };
     this.#saves.saveAgents(this.#saved);
   }
 
   /** Clears what has just been sent. Anything written since then stays. */
-  #sentDraft(agent, message) {
-    if (agent.draft.text.trim() === message) agent.draft = { ...agent.draft, text: '' };
+  #sentDraft(agent, message, sent) {
+    const { text, pictures } = agent.draft;
+    agent.draft = { text: text.trim() === message ? '' : text, pictures: pictures.filter((picture) => !sent.includes(picture.id)) };
     this.#saves.saveAgents(this.#saved);
+  }
+
+  // ---- Pictures ----
+
+  /** Keeps a picture for the next message of this chat. */
+  async addPicture(id, { name, data }) {
+    const agent = this.#get(id);
+    if (agent.leaving) throw new Error('This chat is being deleted.');
+    const picture = await this.#pictures.add(id, { name, data });
+    agent.added.set(picture.id, picture);
+    return picture;
+  }
+
+  /** Takes one back that was not sent. */
+  async removePicture(id, picture) {
+    const agent = this.#get(id);
+    const { text, pictures } = agent.draft;
+    agent.draft = { text, pictures: pictures.filter((other) => other.id !== picture) };
+    this.#saves.saveAgents(this.#saved);
+    const used = this.#items(agent).some((item) => item.pictures?.some((other) => other.id === picture));
+    if (!used) await this.#pictures.drop(id, picture);
+  }
+
+  #picture = (agent, id) =>
+    agent.added.get(id) ?? agent.draft.pictures.find((picture) => picture.id === id) ?? this.#pictures.look(agent.id, id);
+
+  /** Saves the pictures in what Claude Code says about this chat. */
+  #keep = (agent) => (block, name) => this.#pictures?.keep(agent.id, block, name) ?? null;
+
+  async #forgetPictures(id) {
+    const folder = await this.#pictures?.release(id);
+    if (folder) await this.#disk.trash(folder);
+  }
+
+  /** Pictures of chats that are gone go too. Of an imported chat that is off the map Claude Code has its own copy. */
+  async #tidyPictures() {
+    if (!this.#pictures || !this.#agents.size) return;
+    for (const id of this.#pictures.owners()) {
+      const agent = this.#agents.get(id);
+      if (!agent) await this.#forgetPictures(id);
+      else if (agent.imported && isAway(agent)) await this.#pictures.trim(id, agent.draft.pictures.map((picture) => picture.id));
+    }
   }
 
   respond(id, pendingId, response) {
@@ -381,6 +434,7 @@ export class Engine extends EventEmitter {
       }
       const saved = this.#saves.release(agent.id);
       if (saved) await this.#disk.trash(saved);
+      await this.#forgetPictures(agent.id);
     } catch {
       throw new Error('Part of this chat could not be deleted. Try again in a moment.');
     }
@@ -421,6 +475,7 @@ export class Engine extends EventEmitter {
       this.#agents.delete(agent.id);
       this.#saves.saveAgents(this.#saved);
       this.emit('event', agent.hidden ? { type: 'hidden' } : { type: 'removed', id: agent.id });
+      this.#forgetPictures(agent.id).catch((error) => console.error(`Could not delete pictures: ${error.message}`));
     }
     for (const chat of chats) {
       const agent = owners.get(chat.id);
@@ -548,7 +603,7 @@ export class Engine extends EventEmitter {
     agent.readAt = from;
     const news = whole ? rows : rowsAfter(rows, agent.syncedAt);
     if (!news.length && !whole) return;
-    const options = { cwd: agent.cwd, whole, running: agent.elsewhere !== '' };
+    const options = { cwd: agent.cwd, whole, running: agent.elsewhere !== '', keep: this.#keep(agent) };
     if (whole) {
       agent.items = [...itemsFromRows(news, options), ...this.#items(agent)];
       agent.loaded = true;
@@ -623,6 +678,7 @@ export class Engine extends EventEmitter {
       readAt: 0, // what changedAt was when the chat was last read
       changedAt: 0, // when the saved chat last changed
       draft: { text: '', pictures: [] },
+      added: new Map(), // picture id -> what the page called it, since the app was opened
       ...saved,
     };
   }
@@ -656,7 +712,7 @@ export class Engine extends EventEmitter {
       oldTitle: saved.oldTitle ?? '',
       // Everything up to then is already in the transcript. An imported one has none until it is read.
       syncedAt: saved.imported ? 0 : (saved.syncedAt ?? saved.updatedAt ?? 0),
-      draft: { text: saved.draft?.text ?? '', pictures: [] },
+      draft: { text: saved.draft?.text ?? '', pictures: saved.draft?.pictures ?? [] },
     });
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
@@ -696,7 +752,7 @@ export class Engine extends EventEmitter {
       oldTitle: agent.oldTitle,
       syncedAt: agent.syncedAt,
       state: agent.state,
-      ...(agent.draft.text && { draft: agent.draft }),
+      ...((agent.draft.text || agent.draft.pictures.length) && { draft: agent.draft }),
     }));
 
   #view(agent) {
@@ -1043,7 +1099,8 @@ export class Engine extends EventEmitter {
       if (block.type !== 'tool_result') continue;
       const item = this.#items(agent).findLast((other) => other.id === block.tool_use_id);
       if (!item) continue;
-      this.#put(agent, { ...item, status: block.is_error ? 'error' : 'ok', output: resultText(block.content, OUTPUT_LIMIT) });
+      const { rest, shown } = splitPictures(block.content, (image) => this.#keep(agent)(image, pictureName(item)));
+      this.#put(agent, { ...item, status: block.is_error ? 'error' : 'ok', output: resultText(rest, OUTPUT_LIMIT), ...shown });
     }
   }
 

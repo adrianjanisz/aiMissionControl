@@ -21,7 +21,7 @@ function setup({ dir = mkdtempSync(path.join(tmpdir(), 'eh-test-')), ...rest } =
 test('an unsent message is still there after a restart, also in a hidden chat', async () => {
   const first = setup();
   const { id } = await first.engine.create({ name: 'Essay' });
-  first.engine.saveDraft(id, 'Make it lon');
+  first.engine.saveDraft(id, { text: 'Make it lon' });
   first.engine.hide(id);
   first.engine.shutdown();
   const { engine } = setup({ dir: first.dir });
@@ -32,10 +32,10 @@ test('an unsent message is still there after a restart, also in a hidden chat', 
 test('sending forgets the draft, but not what was written after it', async () => {
   const { engine } = setup();
   const { id } = await engine.create({ name: 'Essay' });
-  engine.saveDraft(id, ' Make it longer\n');
+  engine.saveDraft(id, { text: ' Make it longer\n' });
   await engine.send(id, 'Make it longer');
   assert.equal(engine.draft(id).text, '');
-  engine.saveDraft(id, 'And shorter');
+  engine.saveDraft(id, { text: 'And shorter' });
   await engine.send(id, 'Something else');
   assert.equal(engine.draft(id).text, 'And shorter');
   engine.shutdown();
@@ -44,7 +44,7 @@ test('sending forgets the draft, but not what was written after it', async () =>
 test('a message that could not be sent stays a draft', async () => {
   const { engine } = setup();
   const { id } = await engine.create({ name: 'Essay' });
-  engine.saveDraft(id, 'Wait for me');
+  engine.saveDraft(id, { text: 'Wait for me' });
   const gone = engine.remove(id);
   await assert.rejects(engine.send(id, 'Wait for me'), /being deleted/);
   assert.equal(engine.draft(id).text, 'Wait for me');
@@ -55,7 +55,7 @@ test('a message that could not be sent stays a draft', async () => {
 test('a deleted chat takes its draft along', async () => {
   const { engine, dir } = setup();
   const { id } = await engine.create({ name: 'Essay' });
-  engine.saveDraft(id, 'A secret');
+  engine.saveDraft(id, { text: 'A secret' });
   await engine.remove(id);
   engine.shutdown();
   assert.throws(() => engine.draft(id), /no longer on the map/);

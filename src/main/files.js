@@ -46,6 +46,15 @@ export function resolveRequest(pathname, speechDir = '') {
   return file.startsWith(base + path.sep) ? file : null;
 }
 
+// No dots or slashes in either part, so there is no way to another folder.
+const PICTURE = /^\/picture\/([\w-]{1,100})\/([0-9a-f]{32}\.(?:png|jpg|gif|webp))$/;
+
+/** Maps /picture/<agentId>/<id> to its file in the folder with the pictures, or null for anything else. */
+export function resolvePicture(pathname, dir) {
+  const [, agentId, id] = PICTURE.exec(pathname) ?? [];
+  return id ? path.join(dir, agentId, id) : null;
+}
+
 /** Which bytes a player asks for with "bytes=100-" or "bytes=100-199". null for anything else. */
 export function byteRange(header, size) {
   const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(header ?? '') ?? [];

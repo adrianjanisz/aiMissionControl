@@ -5,14 +5,15 @@ import { summarizeSteps } from './words.js';
 const OUTPUT_LIMIT = 40_000;
 const STEP_ICON = { running: 'working', ok: 'done', error: 'error' };
 
-function createStep() {
+function createStep(pictures) {
   const mark = h('span', { class: 'step-icon' });
   const title = h('span', { class: 'step-title' });
   const failed = h('span', { class: 'step-failed' }, 'Failed');
   const detail = h('pre', { class: 'step-detail' });
   const output = h('pre', { class: 'step-output', tabindex: 0 });
   const more = button({ class: 'step-more' });
-  const el = h('div', { class: 'step' }, h('div', { class: 'step-head' }, mark, title, failed), detail, output, more);
+  const pics = pictures.createShown({ one: [240, 130], few: [160, 96] });
+  const el = h('div', { class: 'step' }, h('div', { class: 'step-head' }, mark, title, failed), detail, output, more, pics.el);
   let shown = null;
   let whole = false;
 
@@ -42,17 +43,19 @@ function createStep() {
       setText(detail, item.detail);
       output.hidden = !item.output;
       showOutput(item);
+      pics.update(item);
     },
   };
 }
 
 /** block: { items: Map<id, tool item>, open: boolean } */
-export function createToolRun(block) {
+export function createToolRun(block, pictures) {
   const label = h('span', { class: 'run-label' });
   const failed = h('span', { class: 'run-failed' });
   const head = button({ class: 'run-head' }, icon('chevron'), label, failed);
   const body = h('div', { class: 'run-steps' });
-  const el = h('div', { class: 'run' }, head, body);
+  const row = pictures.createRow();
+  const el = h('div', { class: 'run' }, head, row.el, body);
   const steps = new Map();
 
   function update() {
@@ -75,11 +78,12 @@ export function createToolRun(block) {
     }
     visible.forEach((item, n) => {
       let step = steps.get(item.id);
-      if (!step) steps.set(item.id, (step = createStep()));
+      if (!step) steps.set(item.id, (step = createStep(pictures)));
       step.update(item);
       if (body.children[n] !== step.el) body.insertBefore(step.el, body.children[n] ?? null);
     });
     body.hidden = visible.length === 0;
+    row.update(finished, !block.open);
   }
 
   head.addEventListener('click', () => {

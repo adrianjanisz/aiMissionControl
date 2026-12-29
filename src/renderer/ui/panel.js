@@ -3,6 +3,7 @@ import { createComposer } from './composer.js';
 import { createDeletion } from './deletion.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
 import { createModelPicker } from './model.js';
+import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
 import { createTranscript } from './transcript.js';
 import { MODES, STATUS_WORDS, baseName } from './words.js';
@@ -43,7 +44,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   );
 
   // --- Body ---
-  const transcript = createTranscript();
+  const viewer = createViewer();
+  const transcript = createTranscript(createPictures({ viewer, owner: () => current, items: () => store.items(current) }));
   const asks = h('div', { class: 'asks', hidden: true });
   const composer = createComposer({
     bridge,
@@ -72,7 +74,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     'aria-label': 'Panel width',
     title: 'Drag to resize',
   });
-  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, composer.el, tools);
+  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, composer.el, tools, viewer.el);
 
   let current = null;
   let returnTo = null;
@@ -375,6 +377,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     endRename(false);
     closeMenu(false);
     picker.close(false);
+    viewer.close();
     complainBelow('');
     complain(missed.get(id) ?? '');
     missed.delete(id);
@@ -400,6 +403,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     endRename(false);
     closeMenu(false);
     picker.close(false);
+    viewer.close();
     current = null;
     request = null;
     el.classList.remove('open');

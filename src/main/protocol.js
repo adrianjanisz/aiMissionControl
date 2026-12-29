@@ -14,6 +14,8 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
   '.woff2': 'font/woff2',
   '.wasm': 'application/wasm',
   '.mp3': 'audio/mpeg',
@@ -34,16 +36,21 @@ export function registerScheme() {
   ]);
 }
 
-/** song() gives the one file outside the app that the page may play: the song the user chose, or ''. */
-export function serveApp({ speechDir = '', song = () => '' } = {}) {
+/**
+ * song() gives the one file outside the app that the page may play: the song the user chose, or ''.
+ * picture(pathname) gives the file of a picture in a chat, or null.
+ */
+export function serveApp({ speechDir = '', song = () => '', picture = () => null } = {}) {
   protocol.handle('app', async (request) => {
     const url = new URL(request.url);
     let file = null;
-    if (url.host === 'ui') file = url.pathname === '/music/song' ? song() : resolveRequest(url.pathname, speechDir);
+    const isPicture = url.pathname.startsWith('/picture/');
+    if (url.host === 'ui' && isPicture) file = await picture(url.pathname);
+    else if (url.host === 'ui') file = url.pathname === '/music/song' ? song() : resolveRequest(url.pathname, speechDir);
     if (!file) return new Response('Not found', { status: 404 });
     try {
       const type = TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
-      const headers = { 'content-type': type, 'cache-control': 'no-cache' };
+      const headers = { 'content-type': type, 'cache-control': isPicture ? 'max-age=31536000, immutable' : 'no-cache' };
       if (type.startsWith('text/html')) {
         const html = (await readFile(file, 'utf8')).replace(/\r\n/g, '\n');
         headers['content-security-policy'] = contentPolicy(html);

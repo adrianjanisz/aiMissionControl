@@ -2,6 +2,7 @@ import { getSessionInfo, getSessionMessages, listSessions, query, renameSession 
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { MOST } from '../renderer/picture-kinds.js';
 import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
@@ -12,6 +13,7 @@ import { folderSettings, makeFolder, renameEmptyFolder } from './folders.js';
 import { Limits } from './limits.js';
 import { adoptFolder, NAME, OLD_NAME } from './moving.js';
 import { Music, SONG_TYPES } from './music.js';
+import { Pictures } from './pictures.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { askQuietly } from './quiet.js';
 import { Saves } from './saves.js';
@@ -39,6 +41,7 @@ let account = null;
 let limits = null;
 let speech = null;
 let music = null;
+let pictures = null;
 let following = null; // the chats of other Claude windows
 let quitting = false;
 
@@ -64,6 +67,13 @@ const text = (value, max) => {
 };
 const optional = (value, max) => (value === undefined || value === null ? '' : text(value, max));
 
+/** Ids of pictures. The page never sends more than fit in one message. */
+function pictureIds(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MOST) throw new Error(`A message can have up to ${MOST} pictures.`);
+  return value.map((id) => text(id, 60));
+}
+
 async function realFolder(value) {
   const folder = optional(value, 1_000);
   if (!folder) return '';
@@ -88,9 +98,14 @@ const calls = {
       model: optional(request?.model, 100),
       effort: optional(request?.effort, 20),
     }),
-  send: (id, message) => engine.send(text(id, 100), text(message, 200_000)),
+  send: (id, message, sent) => engine.send(text(id, 100), text(message, 200_000), pictureIds(sent)),
+  addPicture(id, picture) {
+    if (!(picture?.data instanceof ArrayBuffer)) throw new Error('That is not a picture.');
+    return engine.addPicture(text(id, 100), { name: optional(picture.name, 300), data: picture.data });
+  },
+  removePicture: (id, picture) => engine.removePicture(text(id, 100), text(picture, 60)),
   draft: (id) => engine.draft(text(id, 100)),
-  saveDraft: (id, draft) => engine.saveDraft(text(id, 100), text(draft?.text, 200_000)),
+  saveDraft: (id, draft) => engine.saveDraft(text(id, 100), { text: text(draft?.text, 200_000), pictures: pictureIds(draft?.pictures) }),
   interrupt: (id) => engine.interrupt(text(id, 100)),
   respond: (id, pendingId, response) => engine.respond(text(id, 100), text(pendingId, 200), response),
   rename: (id, name) => engine.rename(text(id, 100), text(name, 200)),
@@ -228,6 +243,7 @@ function startEngine() {
       trash: (item) => trashPatiently((target) => shell.trashItem(target), item),
     },
     chats,
+    pictures,
     options: claude,
   });
 
@@ -356,7 +372,8 @@ if (!app.requestSingleInstanceLock()) {
       allowed(contents, permission, [details.mediaType].filter(Boolean)),
     );
     music = new Music(path.join(app.getPath('userData'), 'music.json'));
-    serveApp({ speechDir: speechDir(), song: () => music.song });
+    pictures = new Pictures(path.join(app.getPath('userData'), 'pictures'));
+    serveApp({ speechDir: speechDir(), song: () => music.song, picture: (pathname) => pictures.find(pathname) });
     if (!DEMO) startEngine();
     createWindow();
     createTray();

@@ -1,0 +1,273 @@
+/* Pictures: small ones in the conversation and above the message box, and one large over the app. */
+
+.eh-ui .thumb {
+  position: relative;
+  display: block;
+  flex: none;
+  overflow: hidden;
+  max-width: 100%;
+  border-radius: 5px;
+  background: var(--hull-raised);
+  cursor: zoom-in;
+}
+
+/* On top of the picture, so a dark one still has an edge. */
+.eh-ui .thumb::after {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: inherit;
+  content: '';
+  pointer-events: none;
+}
+
+.eh-ui .thumb:hover::after {
+  border-color: var(--text-faint);
+}
+
+.eh-ui .thumb img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.eh-ui .thumb.lost img {
+  visibility: hidden;
+}
+
+.eh-ui .thumb.lost::before {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  content: '?';
+}
+
+/* In the conversation */
+
+.eh-ui .shown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.eh-ui .msg-user:has(.shown:not([hidden])) {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.eh-ui .msg-user .shown {
+  justify-content: flex-end;
+  max-width: 88%;
+}
+
+.eh-ui .step .shown {
+  margin: 7px 0 0 22px;
+}
+
+.eh-ui .shown-row {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 0 18px;
+}
+
+.eh-ui .shown-row .thumb {
+  width: 56px;
+  height: 40px;
+}
+
+.eh-ui .thumb.more {
+  color: var(--text-soft);
+  cursor: pointer;
+  font: var(--mono);
+}
+
+.eh-ui .thumb.more:hover {
+  background: #1c2434;
+  color: var(--text);
+}
+
+/* In the message box */
+
+.eh-ui .attached {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: min(150px, 24vh);
+  padding: 10px 12px 4px;
+  overflow-y: auto;
+  cursor: default;
+}
+
+.eh-ui .attached-one {
+  position: relative;
+}
+
+.eh-ui .attached-one .thumb {
+  width: 76px;
+  height: 56px;
+}
+
+.eh-ui .attached-one.busy .thumb img {
+  opacity: 0.45;
+}
+
+.eh-ui .attached-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: rgb(4 6 10 / 0.82);
+  color: var(--text);
+}
+
+.eh-ui .attached-remove:hover {
+  background: var(--text);
+  color: var(--void);
+}
+
+.eh-ui .attached-remove .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.eh-ui .attach-holder {
+  display: inline-flex;
+  flex: none;
+}
+
+.eh-ui .compose .attach-problem {
+  margin: 7px auto 2px;
+  white-space: pre-line;
+}
+
+/* While files are held over the panel */
+
+.eh-ui .drop {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: rgb(9 13 20 / 0.93);
+  pointer-events: none;
+}
+
+.eh-ui .drop p {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border: 2px dashed var(--disk);
+  border-radius: 8px;
+  color: var(--disk-hot);
+  font-weight: 600;
+}
+
+/* One large */
+
+.eh-ui .viewer {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: calc(var(--titlebar) + 8px) 12px 12px;
+  border: 0;
+  outline: none;
+  background: rgb(3 5 8 / 0.95);
+  color: var(--text);
+  cursor: zoom-out;
+  -webkit-app-region: no-drag;
+}
+
+.eh-ui .viewer[open] {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / 40px minmax(0, 1fr) 40px;
+  gap: 10px;
+  align-items: center;
+}
+
+.eh-ui .viewer::backdrop {
+  background: none;
+}
+
+.eh-ui .viewer-stage {
+  display: grid;
+  grid-column: 2;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+
+.eh-ui .viewer-picture {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+.eh-ui .viewer-lost {
+  color: var(--text-soft);
+}
+
+.eh-ui .viewer-step {
+  width: 40px;
+  height: 64px;
+  cursor: pointer;
+}
+
+.eh-ui .viewer-step:first-child {
+  grid-column: 1;
+}
+
+.eh-ui .viewer-step:disabled {
+  opacity: 0.3;
+}
+
+.eh-ui .viewer .turned {
+  transform: rotate(180deg);
+}
+
+.eh-ui .viewer-foot {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+}
+
+.eh-ui .viewer-words {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  min-width: 0;
+  cursor: default;
+  user-select: text;
+}
+
+.eh-ui .viewer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eh-ui .viewer-count {
+  flex: none;
+  color: var(--text-soft);
+  font: var(--mono);
+}

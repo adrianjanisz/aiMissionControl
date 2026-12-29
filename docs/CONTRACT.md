@@ -10,6 +10,7 @@ src/main/       Node side: window, agent engine, saving to disk
   commands.js   Claude's "/" commands: which ones to offer, and what to make of their answers
   quiet.js      Asks Claude Code something without sending a message
   limits.js     How much of the Claude plan is used, and when to ask for it
+  pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
@@ -95,11 +96,18 @@ type Pending =
                    options: { label: string; description: string }[] }[] };
 
 type Item =
-  | { id: string; kind: 'user'; text: string; at: number }
+  | { id: string; kind: 'user'; text: string; pictures?: Picture[]; at: number } // text is '' when only pictures were sent
   | { id: string; kind: 'assistant'; text: string; streaming: boolean; at: number } // markdown
   | { id: string; kind: 'tool'; tool: string; title: string; detail: string;
-      status: 'running' | 'ok' | 'error'; output: string; at: number }
+      status: 'running' | 'ok' | 'error'; output: string; pictures?: Picture[]; at: number } // the ones Claude looked at
   | { id: string; kind: 'notice'; tone: 'info' | 'error'; text: string; at: number };
+
+interface Picture {        // shown from /picture/<agentId>/<id>
+  id: string;              // made from what is in it, plus .png, .jpg, .gif or .webp
+  name: string;            // the file's name, or '' when it has none
+  width: number;           // pixels, so there can be room for it before it has loaded
+  height: number;
+}
 ```
 
 ## Bridge (`window.bridge`)
@@ -112,9 +120,13 @@ transcript(id): Promise<Item[]>
 watch(id | null): Promise<void>      // the agent on screen. What is said in its chat elsewhere then arrives as items
 create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
   // no cwd: a folder is made in Documents/AI Mission Control. No name: the first message names the agent and its folder
-send(id, text): Promise<void>        // while working, the message is queued for the agent. Rejects while `elsewhere` is set
+send(id, text, pictures?: string[]): Promise<void>
+  // while working, the message is queued for the agent. Rejects while `elsewhere` is set. pictures are ids from addPicture, at
+  // most 20, and text may be '' when there is one
+addPicture(id, { name, data: ArrayBuffer }): Promise<Picture> // for the next message. PNG, JPEG, GIF or WebP
+removePicture(id, pictureId): Promise<void> // one that was not sent after all
 draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden
-saveDraft(id, { text }): Promise<void> // send() clears it by itself, and leaves it when sending fails
+saveDraft(id, { text, pictures: string[] }): Promise<void> // send() clears it by itself, and leaves it when sending fails
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
@@ -152,7 +164,7 @@ onEvent(cb): () => void
   // { type: 'delta', id, itemId, text }  append to an assistant item
   // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'limits', limits } | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
 
-interface Draft { text: string }
+interface Draft { text: string; pictures: Picture[] }
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
@@ -170,6 +182,19 @@ interface Music {
 
 type Auth = { state: 'checking' | 'in' | 'out' | 'signing-in'; message: string } // message: a problem to show, or ''
 ```
+
+## Pictures
+
+They are kept in `pictures/<agentId>/` in the app's data folder and named after their content, so the same one is there once.
+
+- The page gets a picture ready before it hands it over (`fit-picture.js`): at most 2576 pixels on the long side, which is
+  what newer models look at (older ones shrink it to 1568 themselves), and about 2 MB, because all of them go along again with
+  every later message. The API refuses more than 8000 pixels or 10 MB. Photos lose their camera notes, which can say where
+  they were taken.
+- Pictures from Claude Code's own files, sent or looked at, are saved from there while the chat is read (`keep` in
+  `itemsFromRows`). The file is written in the background, and `/picture/` waits for it.
+- They go to the Recycle Bin with their chat. Of an imported chat that is off the map they are deleted when the app starts,
+  because Claude Code has its own copy, except the ones in a message that was not sent.
 
 ## Chats that the Claude app uses too
 

@@ -57,6 +57,11 @@ const ICONS = {
     ['circle', { cx: 4.5, cy: 11.8, r: 1.7 }],
     ['circle', { cx: 11.1, cy: 10.2, r: 1.7 }],
   ],
+  picture: [
+    ['rect', { x: 2.2, y: 3, width: 11.6, height: 10, rx: 1.6 }],
+    ['circle', { cx: 5.6, cy: 6.2, r: 1.1, class: 'dot' }],
+    ['path', { d: 'M2.6 11.8l3.3-3.1 2.3 2 2.6-2.9 2.8 2.9' }],
+  ],
   tick: [['path', { d: 'M3.5 8.5l3 3 6-7' }]],
   box: [['rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 }]],
   boxed: [
