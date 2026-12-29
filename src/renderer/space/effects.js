@@ -20,14 +20,16 @@ const light = (name, vertexShader, fragmentShader, uniforms) =>
 
 /* ---------- Status mark: a quad that always faces the camera, measured in planet radii ---------- */
 
-const AURA_SIZE = 5.4;
+/** How far each kind of mark can be seen. Drawing any further is work for nothing. */
+export const AURA_REACH = { wide: 5.2, near: 4, hover: 2.1 };
 
 const AURA_VERTEX = /* glsl */ `
 varying vec2 vMark;
 uniform float uScale;
+uniform float uReach;
 ${LENS}
 void main() {
-  vMark = position.xy * ${AURA_SIZE.toFixed(1)};
+  vMark = position.xy * uReach;
   vec4 view = viewMatrix * vec4(lens(modelMatrix[3].xyz), 1.0);
   view.xy += vMark * uScale;
   gl_Position = projectionMatrix * view;
@@ -58,7 +60,7 @@ float stroke(float d, float w) {
 }
 void main() {
   float r = length(vMark);
-  if (r > ${AURA_SIZE.toFixed(1)}) discard;
+  if (r > ${AURA_REACH.wide.toFixed(1)}) discard;
   float a = atan(vMark.y, vMark.x);
   vec3 color = vec3(0.0);
   float out_ = max(r - 1.0, 0.0);
@@ -383,6 +385,7 @@ export function createAura(shared, own) {
     ...veil(common),
     ...pick(common, 'uStill', 'uFlicker'),
     ...pick(own, 'uScale', 'uStatus', 'uPulse', 'uSpin', 'uBreath', 'uLine', 'uClose', 'uHover', 'uMarks'),
+    uReach: { value: AURA_REACH.wide },
     uWorking: { value: STATUS_COLORS.working },
     uNeeds: { value: STATUS_COLORS.needs },
     uDone: { value: STATUS_COLORS.done },
@@ -414,7 +417,7 @@ export function createStream(shared, path) {
   })), 4);
   const ribbon = place(new Mesh(shared.strip, light('ribbon', RIBBON_VERTEX, RIBBON_FRAGMENT, {
     ...veil(common),
-    ...pick(common, 'uNoise', 'uDice'),
+    ...pick(common, 'uNoise', 'uGrain', 'uSpeck', 'uDice'),
     ...ends,
     uWide: { value: 1.3 },
     uDrift: { value: 0 },

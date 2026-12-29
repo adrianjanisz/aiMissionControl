@@ -15,13 +15,17 @@ vec3 hash3(ivec3 c) { return vec3(pcg3(uvec3(c))) * (1.0 / 4294967295.0); }
 /** Baked noise repeats after this many units. See textures.js. */
 export const NOISE_CELLS = 8;
 
-/** Smooth noise and random numbers from the baked textures: uNoise and uDice. */
+/** Smooth noise and random numbers from the baked textures. */
 export const NOISE = /* glsl */ `
 uniform sampler3D uNoise;
+uniform sampler3D uGrain;
+uniform sampler3D uSpeck;
 uniform sampler3D uDice;
 /* Four unrelated smooth noises, each about -0.8 to 0.8. */
 vec4 noise4(vec3 p) { return textureLod(uNoise, p * ${(1 / NOISE_CELLS).toFixed(4)}, 0.0); }
-float noise(vec3 p) { return noise4(p).x; }
+float noise(vec3 p) { return textureLod(uGrain, p * ${(1 / NOISE_CELLS).toFixed(4)}, 0.0).x; }
+/* The same, but where a pixel is an eighth of a cell or more the coarse copy will do. */
+float noise(vec3 p, float px) { return px > 0.125 ? textureLod(uSpeck, p * ${(1 / NOISE_CELLS).toFixed(4)}, 0.0).x : noise(p); }
 /* Three random numbers for a cell. */
 vec3 dice(ivec3 c) { return texelFetch(uDice, c & 31, 0).xyz; }
 /* px is the size of a pixel in units of p: octaves finer than that fade out instead of shimmering. */
@@ -29,7 +33,7 @@ float fbm(vec3 p, float px, int octaves) {
   float a = 0.5, s = 0.0;
   for (int i = 0; i < 8; i++) {
     if (i >= octaves || px > 0.9) break;
-    s += a * noise(p) * (1.0 - smoothstep(0.35, 0.9, px));
+    s += a * noise(p, px) * (1.0 - smoothstep(0.35, 0.9, px));
     p = p * 2.03 + vec3(17.1, 3.7, 9.2);
     px *= 2.03;
     a *= 0.5;
@@ -40,7 +44,7 @@ float ridged(vec3 p, float px, int octaves) {
   float a = 0.5, s = 0.0, w = 1.0;
   for (int i = 0; i < 8; i++) {
     if (i >= octaves || px > 0.9) break;
-    float n = 1.0 - abs(noise(p)) * 2.2;
+    float n = 1.0 - abs(noise(p, px)) * 2.2;
     n = n * n * w;
     s += a * n * (1.0 - smoothstep(0.35, 0.9, px));
     w = clamp(n * 1.6, 0.0, 1.0);

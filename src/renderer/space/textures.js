@@ -7,6 +7,7 @@ import {
   LinearFilter,
   NearestFilter,
   NoBlending,
+  RedFormat,
   RepeatWrapping,
   ShaderMaterial,
   WebGL3DRenderTarget,
@@ -39,6 +40,14 @@ void main() {
 }
 `;
 
+function single(size) {
+  const target = new WebGL3DRenderTarget(size, size, size, { type: HalfFloatType, format: RedFormat, depthBuffer: false });
+  const { texture } = target;
+  texture.wrapS = texture.wrapT = texture.wrapR = RepeatWrapping;
+  texture.minFilter = texture.magFilter = LinearFilter;
+  return target;
+}
+
 export class Textures {
   constructor(renderer) {
     this.renderer = renderer;
@@ -46,6 +55,10 @@ export class Textures {
     const { texture } = this.noise;
     texture.wrapS = texture.wrapT = texture.wrapR = RepeatWrapping;
     texture.minFilter = texture.magFilter = LinearFilter;
+    // The first of the four on its own, and a coarse copy for detail near the size of a pixel. Planets look noise up
+    // millions of times a frame, and only what stays in the graphics card's cache is quick.
+    this.grain = single(SIZE);
+    this.speck = single(SIZE / 2);
 
     const random = seededRandom(4242);
     const bytes = new Uint8Array(DICE ** 3 * 4);
@@ -55,8 +68,15 @@ export class Textures {
     this.dice.wrapS = this.dice.wrapT = this.dice.wrapR = ClampToEdgeWrapping;
     this.dice.needsUpdate = true;
 
-    this.uniforms = { uNoise: { value: texture }, uDice: { value: this.dice } };
+    this.uniforms = { uNoise: { value: texture }, uGrain: { value: this.grain.texture }, uSpeck: { value: this.speck.texture }, uDice: { value: this.dice } };
     this.bake();
+  }
+
+  /** The same numbers as dice() in glsl.js. */
+  roll(x, y, z) {
+    const { data } = this.dice.image;
+    const at = (((z & (DICE - 1)) * DICE + (y & (DICE - 1))) * DICE + (x & (DICE - 1))) * 4;
+    return [data[at] / 255, data[at + 1] / 255, data[at + 2] / 255];
   }
 
   /** Runs again when the graphics context comes back. */
@@ -71,17 +91,19 @@ export class Textures {
       blending: NoBlending,
     });
     const quad = new FullScreenQuad(material);
-    for (let layer = 0; layer < SIZE; layer++) {
-      material.uniforms.uLayer.value = (layer + 0.5) / SIZE;
-      this.renderer.setRenderTarget(this.noise, layer);
-      quad.render(this.renderer);
+    for (const target of [this.noise, this.grain, this.speck]) {
+      for (let layer = 0; layer < target.depth; layer++) {
+        material.uniforms.uLayer.value = (layer + 0.5) / target.depth;
+        this.renderer.setRenderTarget(target, layer);
+        quad.render(this.renderer);
+      }
     }
     this.renderer.setRenderTarget(null);
     material.dispose(); // the quad's geometry is three's own, shared by every pass
   }
 
   dispose() {
-    this.noise.dispose();
+    for (const target of [this.noise, this.grain, this.speck]) target.dispose();
     this.dice.dispose();
   }
 }

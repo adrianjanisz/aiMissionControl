@@ -1,25 +1,51 @@
 // Surfaces. Each kind of world supplies height() and surface(); the lighting around them is shared.
-// p is a point on the unit sphere, turning with the planet. uFine is the size of a pixel on that sphere.
+// p is a point on the unit sphere, turning with the planet. p1 and p2 are its neighbours, a good pixel away: the
+// slope of the ground follows from s.rise, the height at all three. uFine is the size of a pixel on that sphere.
+import { Vector3 } from 'three';
 import { LENS, NOISE, VEIL } from './glsl.js';
+
+// How many storms and faults each kind has, and how near the poles they may come.
+const SPOTS = { GAS: [0, 5, 0.62], OCEAN: [20, 5, 0.75], ICE: [40, 15, 0.95], STORM: [60, 8, 0.7] };
+const MOST_SPOTS = 15;
+
+/** Their places on one world, for uSpots. roll(x, y, z): the same random numbers as dice() in the shader. */
+export function spotsFor(kind, seed, roll) {
+  const [first, count, maxLat] = SPOTS[kind] ?? [0, 0, 0];
+  const own = [seed.x, seed.y].map((value) => Math.trunc(Math.fround(Math.fround(value) * 100)) + 4000);
+  return Array.from({ length: MOST_SPOTS }, (_, n) => {
+    if (n >= count) return new Vector3();
+    const [r1, r2] = roll(first + n, ...own);
+    const y = (r1 * 2 - 1) * maxLat, around = r2 * Math.PI * 2;
+    const wide = Math.sqrt(1 - y * y);
+    return new Vector3(Math.cos(around) * wide, y, Math.sin(around) * wide);
+  });
+}
 
 export const PLANET_VERTEX = /* glsl */ `
 varying vec3 vPoint;
-varying vec3 vNormal;
-varying vec3 vWorld;
+varying vec3 vEye;
+uniform float uCap;
 ${LENS}
 void main() {
   vPoint = position;
-  vNormal = mat3(modelMatrix) * position;
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * vec4(lens(world.xyz), 1.0);
+  vEye = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+  if (uCap > 0.5) {
+    // Drapes the cap (shapes.js) over the side that can be seen, right up to the outline.
+    float far = length(vEye);
+    vec3 w = vEye / far;
+    vec3 u = normalize(cross(abs(w.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), w));
+    float down = position.z * acos(min(1.0 / far, 1.0));
+    vPoint = w * cos(down) + (u * position.x + cross(w, u) * position.y) * sin(down);
+  }
+  gl_Position = projectionMatrix * viewMatrix * vec4(lens((modelMatrix * vec4(vPoint, 1.0)).xyz), 1.0);
 }
 `;
 
 const COMMON = /* glsl */ `
 varying vec3 vPoint;
-varying vec3 vNormal;
-varying vec3 vWorld;
+varying vec3 vEye;
+uniform float uCap;
+uniform vec3 uSpots[${MOST_SPOTS}];
 uniform mat4 modelMatrix;
 uniform vec3 uColors[4];
 uniform vec3 uAir;
@@ -41,7 +67,7 @@ ${VEIL}
 float sq(float x) { return x * x; }
 ${NOISE}
 
-struct Surface { vec3 albedo; vec3 glow; float shine; float cloud; };
+struct Surface { vec3 albedo; vec3 glow; vec3 rise; float shine; float cloud; };
 
 mat3 aroundY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 
@@ -49,16 +75,26 @@ mat3 aroundY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.
 vec3 cyclone(vec3 p, vec3 c, float size, float turns, float flat_) {
   vec3 gap = p - c;
   gap.y *= flat_;
-  float d = length(gap) / size;
-  float a = turns * exp(-d * d * 1.6);
+  float d2 = dot(gap, gap) / (size * size);
+  if (d2 > 9.0) return p;
+  float a = turns * exp(-d2 * 1.6);
   return p * cos(a) + cross(c, p) * sin(a) + c * dot(c, p) * (1.0 - cos(a));
 }
 
-vec3 somewhere(int n, float maxLat) {
-  vec3 r = dice(ivec3(n, ivec2(uSeed.xy * 100.0) + 4000));
-  float y = (r.x * 2.0 - 1.0) * maxLat, a = r.y * 6.2831853;
-  float c = sqrt(1.0 - y * y);
-  return vec3(cos(a) * c, y, sin(a) * c);
+/* Smooth noise at three places. */
+vec3 fbm3(vec3 a, vec3 b, vec3 c, float px, int octaves) {
+  float size = 0.5;
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (i >= octaves || px > 0.9) break;
+    s += size * vec3(noise(a, px), noise(b, px), noise(c, px)) * (1.0 - smoothstep(0.35, 0.9, px));
+    a = a * 2.03 + vec3(17.1, 3.7, 9.2);
+    b = b * 2.03 + vec3(17.1, 3.7, 9.2);
+    c = c * 2.03 + vec3(17.1, 3.7, 9.2);
+    px *= 2.03;
+    size *= 0.5;
+  }
+  return s;
 }
 
 /* Distance to the nearest edge between cells, and the cell's own random numbers. */
@@ -76,24 +112,41 @@ float cells(vec3 p, out vec3 id) {
   return sqrt(d2) - sqrt(d1);
 }
 
-/* Craters: a bowl, a raised lip and faint rays. Returns height, and brightness of fresh ejecta in fresh. */
-float craters(vec3 p, float px, out float fresh) {
-  fresh = 0.0;
-  if (px > 0.5) return 0.0;
+/* The same for p and two neighbours, in one search. id has a random number for each. */
+vec3 cells3(vec3 p, vec3 to1, vec3 to2, out vec3 id) {
   ivec3 base = ivec3(floor(p));
   vec3 f = fract(p);
-  float h = 0.0;
+  vec3 d1 = vec3(9.0), d2 = vec3(9.0);
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec3 o = ivec3(x, y, z);
+    vec3 r = dice(base + o);
+    vec3 g = vec3(o) + 0.15 + 0.7 * r - f, g1 = g - to1, g2 = g - to2;
+    vec3 d = vec3(dot(g, g), dot(g1, g1), dot(g2, g2));
+    vec3 nearer = vec3(lessThan(d, d1));
+    d2 = mix(min(d2, d), d1, nearer);
+    id = mix(id, vec3(r.x), nearer);
+    d1 = min(d1, d);
+  }
+  return sqrt(d2) - sqrt(d1);
+}
+
+/* Craters: a bowl, a raised lip and faint rays. Returns the height at p and two neighbours, and in fresh how bright the ejecta are. */
+vec3 craters(vec3 p, vec3 to1, vec3 to2, float px, out float fresh) {
+  fresh = 0.0;
+  if (px > 0.5) return vec3(0.0);
+  ivec3 base = ivec3(floor(p));
+  vec3 f = fract(p);
+  vec3 h = vec3(0.0);
   for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec3 o = ivec3(x, y, z);
     vec3 r = dice(base + o);
     vec3 g = vec3(o) + 0.2 + 0.6 * r - f;
     float size = mix(0.14, 0.48, r.x * r.x);
-    float d = length(g) / size;
-    if (d < 2.2) {
-      float bowl = d < 1.0 ? d * d - 1.0 : 0.0;
-      float lip = exp(-sq((d - 1.0) * 5.0)) * 0.42;
-      h += (bowl * 0.7 + lip) * size;
-      fresh += step(0.72, r.y) * smoothstep(2.2, 0.9, d);
+    vec3 d = vec3(length(g), length(g - to1), length(g - to2)) / size;
+    if (d.x < 2.2) {
+      vec3 rim = (d - 1.0) * 5.0;
+      h += (min(d * d - 1.0, 0.0) * 0.7 + exp(-rim * rim) * 0.42) * size;
+      fresh += step(0.72, r.y) * smoothstep(2.2, 0.9, d.x);
     }
   }
   return h * (1.0 - smoothstep(0.2, 0.5, px));
@@ -104,8 +157,7 @@ const KINDS = {
   GAS: /* glsl */ `
 vec3 flow(vec3 p) {
   for (int n = 0; n < 5; n++) {
-    vec3 c = somewhere(n, 0.62);
-    p = cyclone(p, c, n == 0 ? 0.30 : 0.13, n == 0 ? 3.4 : 2.6, 1.9);
+    p = cyclone(p, uSpots[n], n == 0 ? 0.30 : 0.13, n == 0 ? 3.4 : 2.6, 1.9);
   }
   return p;
 }
@@ -113,13 +165,14 @@ float bands(float y, float k) {
   return noise(vec3(y * 4.2 * k, uSeed.x, 0.5)) * 1.1 + noise(vec3(y * 10.5 * k, uSeed.y, 3.5)) * 0.62
     + noise(vec3(y * 27.0 * k, uSeed.z, 7.5)) * 0.3;
 }
-float relief(vec3 p) {
-  vec3 q = flow(p);
-  float big = fbm(q * vec3(2.2, 6.0, 2.2) + uSeed, uFine * 4.0, 3);
-  return fbm(q * vec3(3.0, 17.0, 3.0) + uSeed + vec3(big * 2.4, big * 1.3, 0.0), uFine * 12.0, 4) * 0.012;
+vec3 relief(vec3 a, vec3 b, vec3 c) {
+  vec3 big = fbm3(a * vec3(2.2, 6.0, 2.2) + uSeed, b * vec3(2.2, 6.0, 2.2) + uSeed, c * vec3(2.2, 6.0, 2.2) + uSeed, uFine * 4.0, 3);
+  vec3 bend = vec3(2.4, 1.3, 0.0), wide = vec3(3.0, 17.0, 3.0);
+  return fbm3(a * wide + uSeed + big.x * bend, b * wide + uSeed + big.y * bend, c * wide + uSeed + big.z * bend, uFine * 12.0, 4) * 0.012;
 }
-void surface(vec3 p, inout Surface s) {
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
   vec3 q = flow(p);
+  if (!dark) s.rise = relief(q, flow(p1), flow(p2));
   float t = uTime * 0.006;
   float big = fbm(q * vec3(2.2, 6.0, 2.2) + uSeed + t, uFine * 4.0, 4);
   vec3 stretched = q * vec3(3.0, 17.0, 3.0) + uSeed + vec3(big * 2.4, big * 1.3, -t * 2.0);
@@ -133,7 +186,7 @@ void surface(vec3 p, inout Surface s) {
   c = mix(c, uColors[3], smoothstep(0.25, 0.7, bands(y + 7.3, k * 0.7)) * 0.75);
   c *= 0.9 + 0.55 * curls;
   // The big storm, with its bright collar.
-  vec3 gap = p - somewhere(0, 0.62);
+  vec3 gap = p - uSpots[0];
   gap.y *= 1.9;
   float d = length(gap) / 0.30;
   c = mix(c, mix(uColors[3], uColors[2], 0.25 + fine) * 1.08, smoothstep(0.86, 0.5, d) * 0.85);
@@ -143,8 +196,7 @@ void surface(vec3 p, inout Surface s) {
 }
 `,
   RINGED: /* glsl */ `
-float relief(vec3 p) { return 0.0; }
-void surface(vec3 p, inout Surface s) {
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
   float soft = fbm(p * vec3(1.6, 7.0, 1.6) + uSeed, uFine * 5.0, 4);
   float fine = fbm(p * vec3(3.0, 30.0, 3.0) + uSeed.yzx + soft * 1.5, uFine * 20.0, uOctaves);
   float y = p.y + soft * 0.018;
@@ -160,14 +212,14 @@ void surface(vec3 p, inout Surface s) {
 float land(vec3 p) {
   vec3 q = p * 1.45 + uSeed;
   q += 0.35 * noise4(q * 1.3).yzw;
-  return fbm(q, uFine * 1.45, uOctaves + 1) + 0.05 * ridged(q * 3.2, uFine * 5.0, uOctaves - 2) - 0.07;
+  return fbm(q, uFine * 1.45, uOctaves + 1) + 0.05 * ridged(q * 3.2, uFine * 5.0, uOctaves - 2) - 0.07 + mix(-0.05, 0.05, uVariant);
 }
-float relief(vec3 p) {
-  float h = land(p) + mix(-0.05, 0.05, uVariant);
-  return smoothstep(0.0, 0.02, h) * h * 0.16;
-}
-void surface(vec3 p, inout Surface s) {
-  float h = land(p) + mix(-0.05, 0.05, uVariant);
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
+  float h = land(p);
+  if (!dark && h > -0.03) { // the open sea is flat
+    vec3 all = vec3(h, land(p1), land(p2));
+    s.rise = smoothstep(0.0, 0.02, all) * all * 0.16;
+  }
   float shore = smoothstep(0.0, 0.008 + uFine, h);
   float wet = fbm(p * 5.0 + uSeed.yzx, uFine * 5.0, uOctaves - 1);
   vec3 sea = mix(uColors[0], uColors[1], smoothstep(-0.16, 0.0, h) * (0.55 + wet * 0.5));
@@ -182,7 +234,7 @@ void surface(vec3 p, inout Surface s) {
 
   // Weather: fronts drawn out by the wind and curled by a few cyclones.
   vec3 q = aroundY(uTime * 0.010) * p;
-  for (int n = 0; n < 5; n++) q = cyclone(q, somewhere(n + 20, 0.75), 0.40, 1.9, 1.0);
+  for (int n = 0; n < 5; n++) q = cyclone(q, uSpots[n], 0.40, 1.9, 1.0);
   vec3 w = q * vec3(2.4, 3.4, 2.4) + uSeed.zxy;
   float bend = fbm(w * 0.8, uFine * 2.0, 4);
   float veil_ = fbm(w + bend * 1.9, uFine * 2.8, uOctaves + 1);
@@ -191,7 +243,6 @@ void surface(vec3 p, inout Surface s) {
   s.cloud *= 0.80 + 0.7 * wisps;
 
   // Lights of the night side.
-  vec3 id;
   float town = noise(p * 6.0 + uSeed) * 0.5 + 0.5;
   float spark = smoothstep(0.36, 0.0, length(fract(p * 46.0) - 0.5)) * step(0.62, dice(ivec3(floor(p * 46.0))).x);
   s.glow = vec3(1.0, 0.62, 0.28) * spark * smoothstep(0.52, 0.8, town) * shore * (1.0 - cold) * 0.5 * step(uFine, 0.02);
@@ -199,22 +250,23 @@ void surface(vec3 p, inout Surface s) {
 `,
   ICE: /* glsl */ `
 float line(float d, float w) { return 1.0 - smoothstep(w * 0.35, w + uFine * 1.3, abs(d)); }
-float relief(vec3 p) {
-  vec3 id;
-  float plate = cells(p * 3.4 + uSeed, id);
-  return fbm(p * 2.1 + uSeed, uFine * 2.1, uOctaves) * 0.035 + fbm(p * 11.0 + uSeed.zxy, uFine * 11.0, uOctaves - 1) * 0.010
-    + smoothstep(0.0, 0.08, plate) * 0.006 + id.x * 0.004;
-}
-void surface(vec3 p, inout Surface s) {
-  float soft = fbm(p * 2.1 + uSeed, uFine * 2.1, uOctaves);
-  float fine = fbm(p * 11.0 + uSeed.zxy, uFine * 11.0, uOctaves - 1);
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
+  vec3 softs = fbm3(p * 2.1 + uSeed, p1 * 2.1 + uSeed, p2 * 2.1 + uSeed, uFine * 2.1, uOctaves);
+  vec3 fines = fbm3(p * 11.0 + uSeed.zxy, p1 * 11.0 + uSeed.zxy, p2 * 11.0 + uSeed.zxy, uFine * 11.0, uOctaves - 1);
+  float soft = softs.x, fine = fines.x;
+  if (!dark) {
+    vec3 ids;
+    vec3 plates = cells3(p * 3.4 + uSeed, (p1 - p) * 3.4, (p2 - p) * 3.4, ids);
+    s.rise = softs * 0.035 + fines * 0.010 + smoothstep(0.0, 0.08, plates) * 0.006 + ids * 0.004;
+  }
   vec3 bent = p + 0.055 * noise4(p * 3.1 + uSeed).yzw + 0.010 * noise4(p * 14.0).yzw;
   // Long faults that run most of the way around, each a dark seam between two bright ridges.
   float seams = 0.0, ridges = 0.0, stain = 0.0;
   for (int n = 0; n < 15; n++) {
     vec3 r = dice(ivec3(n, 77, int(uSeed.x * 50.0) + 9000));
-    float d = dot(bent, somewhere(n + 40, 0.95)) - (r.x - 0.5) * 1.1;
+    float d = dot(bent, uSpots[n]) - (r.x - 0.5) * 1.1;
     float w = mix(0.0035, 0.013, r.y * r.y);
+    if (abs(d) > w * 60.0) continue;
     float fade = smoothstep(-0.25, 0.25, noise(p * 1.4 + float(n) * 3.7 + uSeed));
     seams = max(seams, line(d, w) * fade);
     ridges = max(ridges, (line(d - w * 2.1, w * 0.9) + line(d + w * 2.1, w * 0.9)) * fade);
@@ -236,12 +288,12 @@ void surface(vec3 p, inout Surface s) {
 }
 `,
   LAVA: /* glsl */ `
-float relief(vec3 p) {
-  return fbm(p * 5.0 + uSeed, uFine * 5.0, uOctaves + 1) * 0.055 + ridged(p * 3.0 + uSeed, uFine * 3.0, uOctaves - 1) * 0.022;
-}
-void surface(vec3 p, inout Surface s) {
+float ridge(vec3 p) { return ridged(p * 3.0 + uSeed, uFine * 3.0, uOctaves - 1); }
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
   vec3 q = p + 0.10 * noise4(p * 2.6 + uSeed).yzw + 0.022 * noise4(p * 11.0).yzw;
-  float rough = fbm(p * 5.0 + uSeed, uFine * 5.0, uOctaves + 1);
+  vec3 roughs = fbm3(p * 5.0 + uSeed, p1 * 5.0 + uSeed, p2 * 5.0 + uSeed, uFine * 5.0, uOctaves + 1);
+  float rough = roughs.x;
+  if (!dark) s.rise = roughs * 0.055 + vec3(ridge(p), ridge(p1), ridge(p2)) * 0.022;
   float broad = fbm(p * 1.5 + uSeed.yzx, uFine * 1.5, 4);
   vec3 id, id2;
   float plate = cells(q * 2.7 + uSeed, id);
@@ -262,21 +314,24 @@ void surface(vec3 p, inout Surface s) {
 }
 `,
   DESERT: /* glsl */ `
-float relief(vec3 p) {
+vec3 bent(vec3 p) {
   vec3 q = p * 1.5 + uSeed;
-  q += 0.30 * noise4(q * 1.2).yzw;
-  float fresh;
-  return fbm(q, uFine * 1.5, uOctaves + 1) * 0.10 + ridged(q * 1.7 + 4.0, uFine * 2.6, uOctaves) * 0.040
-    + craters(p * 3.6 + uSeed, uFine * 3.6, fresh) * 0.055 + craters(p * 9.0 + uSeed.zxy, uFine * 9.0, fresh) * 0.024;
+  return q + 0.30 * noise4(q * 1.2).yzw;
 }
-void surface(vec3 p, inout Surface s) {
-  vec3 q = p * 1.5 + uSeed;
-  q += 0.30 * noise4(q * 1.2).yzw;
-  float high = fbm(q, uFine * 1.5, uOctaves + 1);
-  float ridge = ridged(q * 1.7 + 4.0, uFine * 2.6, uOctaves);
+float hills(vec3 q) { return fbm(q, uFine * 1.5, uOctaves + 1); }
+float ridges(vec3 q) { return ridged(q * 1.7 + 4.0, uFine * 2.6, uOctaves); }
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
+  vec3 q = bent(p);
+  float high = hills(q);
+  float ridge = ridges(q);
   float grit = fbm(p * 13.0 + uSeed.yzx, uFine * 13.0, uOctaves - 1);
   float fresh, fresh2;
-  float pits = craters(p * 3.6 + uSeed, uFine * 3.6, fresh) + craters(p * 9.0 + uSeed.zxy, uFine * 9.0, fresh2) * 0.45;
+  vec3 pits = craters(p * 3.6 + uSeed, (p1 - p) * 3.6, (p2 - p) * 3.6, uFine * 3.6, fresh) * 0.055;
+  pits += craters(p * 9.0 + uSeed.zxy, (p1 - p) * 9.0, (p2 - p) * 9.0, uFine * 9.0, fresh2) * 0.024;
+  if (!dark) {
+    vec3 q1 = bent(p1), q2 = bent(p2);
+    s.rise = vec3(high, hills(q1), hills(q2)) * 0.10 + vec3(ridge, ridges(q1), ridges(q2)) * 0.040 + pits;
+  }
   // One great canyon, and the country it drains.
   float rift = dot(q, normalize(vec3(0.25, 1.0, 0.2))) - dot(uSeed, normalize(vec3(0.25, 1.0, 0.2)));
   float canyon = smoothstep(0.10, 0.0, abs(rift + ridge * 0.24 - 0.1)) * smoothstep(-0.1, 0.2, high + 0.12);
@@ -300,28 +355,35 @@ void surface(vec3 p, inout Surface s) {
 }
 `,
   STORM: /* glsl */ `
+vec3 somewhere(int n, float maxLat) {
+  vec3 r = dice(ivec3(n, ivec2(uSeed.xy * 100.0) + 4000));
+  float y = (r.x * 2.0 - 1.0) * maxLat, a = r.y * 6.2831853;
+  float c = sqrt(1.0 - y * y);
+  return vec3(cos(a) * c, y, sin(a) * c);
+}
 vec3 stir(vec3 p) {
   vec3 q = aroundY(uTime * 0.004) * p;
   for (int n = 0; n < 8; n++) {
     float big = n == 0 ? 0.62 : mix(0.2, 0.42, dice(ivec3(n, 5, 5)).x);
-    q = cyclone(q, somewhere(n + 60, 0.7), big, n == 0 ? 4.6 : 3.0, 1.0);
+    q = cyclone(q, uSpots[n], big, n == 0 ? 4.6 : 3.0, 1.0);
   }
   return q * vec3(1.8, 3.0, 1.8) + uSeed;
 }
-float relief(vec3 p) {
-  vec3 w = stir(p);
-  return fbm(w * 1.6 + fbm(w, uFine * 2.5, 5) * 2.4, uFine * 5.0, uOctaves) * 0.075;
-}
-void surface(vec3 p, inout Surface s) {
+float clouds(vec3 w, float bend) { return fbm(w * 1.6 + bend * 2.4, uFine * 5.0, uOctaves + 1); }
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
   vec3 w = stir(p);
   float bend = fbm(w, uFine * 2.5, 5);
-  float deck = fbm(w * 1.6 + bend * 2.4, uFine * 5.0, uOctaves + 1);
+  float deck = clouds(w, bend);
+  if (!dark) {
+    vec3 w1 = stir(p1), w2 = stir(p2);
+    s.rise = vec3(deck, clouds(w1, fbm(w1, uFine * 2.5, 5)), clouds(w2, fbm(w2, uFine * 2.5, 5))) * 0.075;
+  }
   float torn = ridged(w * 2.6 + bend * 2.0, uFine * 8.0, uOctaves);
   float level = deck + torn * 0.36 - 0.08;
   vec3 c = mix(uColors[0], uColors[1], smoothstep(-0.32, 0.08, level));
   c = mix(c, uColors[2], smoothstep(0.04, 0.44, level));
   // The eye of the largest storm.
-  float eye = length(p - aroundY(-uTime * 0.004) * somewhere(60, 0.7));
+  float eye = length(p - aroundY(-uTime * 0.004) * uSpots[0]);
   c = mix(c, uColors[0] * 0.5, smoothstep(0.075, 0.035, eye));
   s.albedo = c * (0.82 + torn * 0.4);
   // Lightning under the clouds.
@@ -333,16 +395,13 @@ void surface(vec3 p, inout Surface s) {
 }
 `,
   ROCK: /* glsl */ `
-float relief(vec3 p) {
-  float fresh;
-  return (craters(p * 2.4 + uSeed, uFine * 2.4, fresh) + craters(p * 6.0 + uSeed.zxy, uFine * 6.0, fresh) * 0.5) * 0.11
-    + fbm(p * 2.0 + uSeed, uFine * 2.0, uOctaves) * 0.05;
-}
-void surface(vec3 p, inout Surface s) {
+void surface(vec3 p, vec3 p1, vec3 p2, bool dark, inout Surface s) {
   float fresh, fresh2;
-  float pits = craters(p * 2.4 + uSeed, uFine * 2.4, fresh) + craters(p * 6.0 + uSeed.zxy, uFine * 6.0, fresh2) * 0.5;
-  float high = fbm(p * 2.0 + uSeed, uFine * 2.0, uOctaves);
-  vec3 c = mix(uColors[0], uColors[1], smoothstep(-0.25, 0.3, high));
+  vec3 pits = craters(p * 2.4 + uSeed, (p1 - p) * 2.4, (p2 - p) * 2.4, uFine * 2.4, fresh);
+  pits += craters(p * 6.0 + uSeed.zxy, (p1 - p) * 6.0, (p2 - p) * 6.0, uFine * 6.0, fresh2) * 0.5;
+  vec3 high = fbm3(p * 2.0 + uSeed, p1 * 2.0 + uSeed, p2 * 2.0 + uSeed, uFine * 2.0, uOctaves);
+  s.rise = pits * 0.11 + high * 0.05;
+  vec3 c = mix(uColors[0], uColors[1], smoothstep(-0.25, 0.3, high.x));
   s.albedo = mix(c, uColors[2], clamp(fresh * 0.2 + fresh2 * 0.1, 0.0, 0.5));
 }
 `,
@@ -363,32 +422,40 @@ float ringBand(float r, float px) {
 #endif
 
 void main() {
-  vec3 p = normalize(vPoint);
-  vec3 n = normalize(vNormal);
-  vec3 toEye = normalize(cameraPosition - vWorld);
-  Surface s;
-  s.albedo = vec3(0.5); s.glow = vec3(0.0); s.shine = 0.0; s.cloud = 0.0;
-  surface(p, s);
-
-  // Slope of the ground, from three heights close together.
-  vec3 t1 = normalize(cross(p, abs(p.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-  vec3 t2 = cross(p, t1);
-  float e = max(uFine * 1.3, 0.0016);
-  float h0 = relief(p);
-  vec3 slope = (t1 * (relief(normalize(p + t1 * e)) - h0) + t2 * (relief(normalize(p + t2 * e)) - h0)) / e;
-  slope /= max(1.0, length(slope) / 1.3);
-  vec3 bumped = normalize(n - mat3(modelMatrix) * slope / max(length(vNormal), 1e-4));
-
-  float facing = max(dot(n, toEye), 0.0);
+  vec3 p = vPoint;
+  if (uCap > 0.5) {
+    // Where the line of sight meets the ball itself, not the triangle in front of it.
+    vec3 dir = normalize(vPoint - vEye);
+    vec3 near = vEye - dir * dot(vEye, dir);
+    p = near - dir * sqrt(max(1.0 - dot(near, near), 0.0));
+  }
+  p = normalize(p);
+  vec3 out_ = mat3(modelMatrix) * p;
+  vec3 world = out_ + modelMatrix[3].xyz;
+  float stretch = length(out_);
+  vec3 n = out_ / max(stretch, 1e-4);
+  vec3 toEye = normalize(cameraPosition - world);
   float sun = dot(n, uLight);
   // The disk is a wide light: the edge of night is soft.
   float day = smoothstep(-0.20, 0.42, sun);
+
+  vec3 t1 = normalize(cross(p, abs(p.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+  vec3 t2 = cross(p, t1);
+  float e = max(uFine * 1.3, 0.0016);
+  Surface s;
+  s.albedo = vec3(0.5); s.glow = vec3(0.0); s.rise = vec3(0.0); s.shine = 0.0; s.cloud = 0.0;
+  surface(p, normalize(p + t1 * e), normalize(p + t2 * e), day == 0.0, s); // no slopes needed at night
+  vec3 slope = (t1 * (s.rise.y - s.rise.x) + t2 * (s.rise.z - s.rise.x)) / e;
+  slope /= max(1.0, length(slope) / 1.3);
+  vec3 bumped = normalize(n - mat3(modelMatrix) * slope / max(stretch, 1e-4));
+
+  float facing = max(dot(n, toEye), 0.0);
   float lit = clamp((dot(bumped, uLight) + 0.10) / 1.10, 0.0, 1.0) * day;
   float litTop = clamp((mix(dot(bumped, uLight), sun, 0.5) + 0.16) / 1.16, 0.0, 1.0) * day;
 
   #ifdef RINGED
   {
-    vec3 from = (vWorld - uCenter) / uScale;
+    vec3 from = (world - uCenter) / uScale;
     float down = dot(uLight, uRingNormal);
     float t = -dot(from, uRingNormal) / (abs(down) < 1e-3 ? 1e-3 : down);
     if (t > 0.0) lit *= 1.0 - ringBand(length(from + uLight * t), uFine) * 0.72;

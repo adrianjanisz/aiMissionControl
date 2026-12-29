@@ -15,10 +15,11 @@ import {
 } from 'three';
 import { DISK_NORMAL } from './blackhole.js';
 import { CameraRig } from './camera.js';
-import { createAura, createBeacon, createOrbit, createShared, createStream } from './effects.js';
+import { AURA_REACH, createAura, createBeacon, createOrbit, createShared, createStream } from './effects.js';
 import { VIEW_PITCH } from './layout.js';
 import { KIND_NAMES, STATUS_COLORS, describeWorld, hashString, seededRandom } from './palette.js';
-import { AIR_FRAGMENT, AIR_VERTEX, PLANET_VERTEX, RING_FRAGMENT, RING_VERTEX, planetFragment } from './planet-shader.js';
+import { AIR_FRAGMENT, AIR_VERTEX, PLANET_VERTEX, RING_FRAGMENT, RING_VERTEX, planetFragment, spotsFor } from './planet-shader.js';
+import { Balls } from './shapes.js';
 
 const BIRTH = 2.9;  // seconds
 const FALL = 2.6;
@@ -73,9 +74,9 @@ const ringMaterial = (uniforms) => new ShaderMaterial({
 export class WorldKit {
   constructor(hole, textures) {
     this.shared = createShared(hole, textures);
-    this.sphere = new SphereGeometry(1, 128, 80);
+    this.textures = textures;
+    this.balls = new Balls();
     this.shell = new SphereGeometry(1.32, 64, 40);
-    this.pebble = new SphereGeometry(1, 40, 26);
     this.ring = new RingGeometry(RING_INNER, RING_OUTER, 160, 1).rotateX(-Math.PI / 2);
     this.ready = new Set();
     this.samples = null;
@@ -101,10 +102,10 @@ export class WorldKit {
     const run = ++this.run;
     if (!this.samples) {
       this.samples = new Map();
-      for (const kind of [...KIND_NAMES, 'ROCK']) this.samples.set(kind, new Group().add(new Mesh(this.pebble, planetMaterial(kind, {}))));
+      for (const kind of [...KIND_NAMES, 'ROCK']) this.samples.set(kind, new Group().add(new Mesh(this.shell, planetMaterial(kind, {}))));
       const { motes, ribbon } = createStream(this.shared, []);
       this.samples.set('MARKS', new Group().add(
-        new Mesh(this.pebble, airMaterial({})),
+        new Mesh(this.shell, airMaterial({})),
         new Mesh(this.ring, ringMaterial({})),
         createAura(this.shared, {}),
         createBeacon(this.shared, {}),
@@ -124,7 +125,7 @@ export class WorldKit {
   dispose() {
     this.run++;
     for (const group of this.samples?.values() ?? []) for (const sample of group.children) sample.material.dispose();
-    for (const geometry of [this.sphere, this.shell, this.pebble, this.ring]) geometry.dispose();
+    for (const shape of [this.balls, this.shell, this.ring]) shape.dispose();
     this.shared.dispose();
   }
 }
@@ -148,7 +149,7 @@ class Moon {
     this.out = new Vector3(1, 0, 0).addScaledVector(this.normal, -this.normal.x).normalize();
     this.ahead = new Vector3().crossVectors(this.normal, this.out);
     const grey = random();
-    this.mesh = new Mesh(kit.pebble, world.surface('ROCK', {
+    this.mesh = new Mesh(kit.balls.pick(0), world.surface('ROCK', {
       uColors: { value: [new Color('#4d4a48').lerp(new Color('#5b4636'), grey), new Color('#a7a29a').lerp(new Color('#b08e6c'), grey), new Color('#e9e6df'), new Color('#777777')] },
       uSeed: { value: new Vector3(random() * 40, random() * 40, random() * 40) },
       uAirAmount: { value: 0 },
@@ -175,7 +176,9 @@ class Moon {
     mesh.scale.setScalar(Math.max(this.full * size, 1e-4));
     mesh.rotation.y = this.angle;
     mesh.visible = size > 0.02 && world.kit.ready.has('ROCK');
-    mesh.material.uniforms.uFine.value = world.fine / Math.max(this.full / world.radius, 0.05);
+    const fine = world.fine / Math.max(this.full / world.radius, 0.05);
+    mesh.material.uniforms.uFine.value = fine;
+    world.shape(mesh, 1 / fine, world.bent);
     const { uniforms } = path.material;
     uniforms.uMiddle.value.copy(world.position);
     uniforms.uOut.value.copy(c);
@@ -216,6 +219,7 @@ export class World {
     this.hover = 0;
     this.hoverGoal = 0;
     this.fine = 0.02;
+    this.bent = false; // the hole bends the light from it
     this.calmPace = 1;
     this.time = this.recipe.phase * 40;
     this.status = 'idle';
@@ -256,7 +260,7 @@ export class World {
     this.axis = new Group();
     this.axis.rotation.set(recipe.lean, 0, recipe.tilt);
     if (this.ringed) this.openRing();
-    this.planet = new Mesh(kit.sphere, this.surface(recipe.kind, {}));
+    this.planet = new Mesh(kit.balls.pick(0), this.surface(recipe.kind, {}));
     this.axis.add(this.planet);
     this.air = new Mesh(kit.shell, airMaterial({
       ...this.holeUniforms(),
@@ -323,17 +327,26 @@ export class World {
     return this.leaving && this.fallen >= FALL;
   }
 
+  /** A whole ball between the camera and the hole: nothing shows through it, and nothing bends it. */
+  get solid() {
+    return this.body.visible && !this.bent && !this.leaving && this.age >= BIRTH;
+  }
+
   holeUniforms() {
     const { uHole, uResolution } = this.kit.common;
     return { uHole, uResolution };
   }
 
   surface(kind, extra) {
-    const { common } = this.kit;
+    const { common, textures } = this.kit;
     const { own } = this;
     return planetMaterial(kind, {
+      uCap: { value: 1 },
+      uSpots: { value: spotsFor(kind, own.uSeed.value, (...cell) => textures.roll(...cell)) },
       ...this.holeUniforms(),
       uNoise: common.uNoise,
+      uGrain: common.uGrain,
+      uSpeck: common.uSpeck,
       uDice: common.uDice,
       uTime: common.uTime,
       uOctaves: common.uOctaves,
@@ -387,6 +400,8 @@ export class World {
       ...this.holeUniforms(),
       ...this.ringUniforms,
       uNoise: this.kit.common.uNoise,
+      uGrain: this.kit.common.uGrain,
+      uSpeck: this.kit.common.uSpeck,
       uDice: this.kit.common.uDice,
       uColors: own.uColors,
       uLight: own.uLight,
@@ -512,6 +527,10 @@ export class World {
     own.uClose.value = close;
     own.uMarks.value = this.fade * (0.25 + 0.75 * this.dim);
 
+    // Beyond the hole the view is bent, moons and all.
+    this.bent = -this.position.dot(eye) / eye.length() > -this.radius * (long + 3.5);
+    this.shape(this.planet, long / this.fine, this.bent);
+
     this.updateStatus(dt, calm);
     for (let n = this.moons.length - 1; n >= 0; n--) {
       if (this.moons[n].update(dt, this, this.leaving ? 1 - smooth(this.fallen * 1.5) : smooth(this.arrived * 2 - 1) * this.fade)) {
@@ -519,6 +538,12 @@ export class World {
         this.moons.splice(n, 1);
       }
     }
+  }
+
+  /** Gives a ball as many points as it needs at this size on screen, in pixels. */
+  shape(mesh, radius, bent) {
+    mesh.geometry = this.kit.balls.pick(radius, bent);
+    mesh.material.uniforms.uCap.value = bent ? 0 : 1;
   }
 
   updateStatus(dt, calm) {
@@ -538,6 +563,7 @@ export class World {
     own.uPower.value = working * (0.34 + 0.42 * breath) * this.fade * (1 - 0.72 * own.uClose.value);
     own.uBroken.value = error;
     this.aura.visible = mix.x + mix.y + mix.z + mix.w + this.hover > 0.002;
+    this.aura.material.uniforms.uReach.value = needs + mix.z > 0 ? AURA_REACH.wide : working + error > 0 ? AURA_REACH.near : AURA_REACH.hover;
     this.beacon.visible = needs > 0.002;
     this.beacon.material.uniforms.uAmount.value = needs * this.fade;
 
