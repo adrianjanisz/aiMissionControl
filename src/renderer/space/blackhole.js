@@ -8,9 +8,11 @@ import {
   Matrix3,
   Matrix4,
   NoBlending,
+  Quaternion,
   RepeatWrapping,
   ShaderMaterial,
   Vector3,
+  Vector4,
   WebGLCubeRenderTarget,
   WebGLRenderTarget,
 } from 'three';
@@ -18,6 +20,7 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { FULLSCREEN, HASH, NOISE } from './glsl.js';
 
 export const DISK_OUTER = 11.5;
+const STILL = 0.25; // pixels the picture may be behind when it is drawn a part at a time
 /** The disk leans a little to one side: more alive than a level line. */
 export const DISK_NORMAL = new Vector3(0.19, 1, 0.03).normalize();
 
@@ -114,6 +117,7 @@ uniform float uTurn;       // slow turn of the whole pattern
 uniform float uFlare;
 uniform float uHover;
 uniform float uStars;
+uniform vec4 uCover;       // a ball in front of all this: where it is, and its radius squared
 uniform int uFrame;
 uniform int uSteps;
 uniform float uStride;
@@ -135,8 +139,8 @@ vec3 heat(float t) {
   return mix(c, vec3(0.93, 0.95, 1.0), smoothstep(0.74, 1.12, t));
 }
 
-/* Light and optical depth of the gas at a point of the disk plane. v is the ray's direction. */
-vec4 gas(vec3 q, vec3 v) {
+/* Light and optical depth of the gas at a point of the disk plane, seen from eye. v is the ray's direction. */
+vec4 gas(vec3 q, vec3 v, vec3 eye) {
   float rho = length(q.xz);
   float x = (rho - INNER) / (OUTER - INNER);
   if (x < -0.06 || x > 1.0) return vec4(0.0);
@@ -151,7 +155,7 @@ vec4 gas(vec3 q, vec3 v) {
   float a = uShear, b = fract(uShear + 0.5);
   float wb = abs(a * 2.0 - 1.0), wa = 1.0 - wb;
   float grazing = mix(1.0, 1.0 / max(abs(v.y), 0.14), abs(dot(normalize(v.xz + 1e-5), out2)));
-  float level = log2(max(1.0, uPixel * length(q - uToDisk * uCamera) * grazing * 0.092 * 1024.0 * 0.6));
+  float level = log2(max(1.0, uPixel * length(q - eye) * grazing * 0.092 * 1024.0 * 0.6));
   vec4 na = textureLod(uTurbulence, vec2(around - wind * a, out3), level);
   vec4 nb = textureLod(uTurbulence, vec2(around - wind * b + 0.37, out3 + 0.53), level);
   vec4 n = (na * wa + nb * wb - 0.5) / sqrt(wa * wa + wb * wb) + 0.5;
@@ -222,10 +226,18 @@ vec3 background(vec3 d, Lens l, float gain) {
 
 Lens turned(Lens l) { l.dx = l.dx * uToDisk; l.dy = l.dy * uToDisk; return l; }
 
+/* Half of what the hole does to a ray's direction at this distance. */
+float bend(float r, float h2) {
+  float r2 = r * r;
+  return -0.75 * h2 * (1.0 - smoothstep(REACH * 0.55, REACH, r)) / (r2 * r2 * r);
+}
+
 void main() {
   vec4 far = uInverseProjection * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
-  vec3 v = normalize(uToDisk * (uCameraWorld * vec4(far.xyz, 0.0)).xyz);
-  vec3 p = uToDisk * uCamera;
+  vec3 look = normalize((uCameraWorld * vec4(far.xyz, 0.0)).xyz);
+  vec3 v = uToDisk * look;
+  vec3 eye = uToDisk * uCamera;
+  vec3 p = eye;
   float from = length(p);
   float ahead = -dot(p, v);
   vec3 h = cross(p, v);
@@ -239,12 +251,18 @@ void main() {
   // Past the hole, the images of the disk pile up at the edge of the shadow. Ease them in over a pixel.
   float gate = smoothstep(EDGE, EDGE + pixel * 1.6, b);
 
-  if (b < REACH && (ahead > 0.0 || from < REACH)) {
+  // Behind a world in the foreground there is nothing to work out.
+  vec3 over = cross(uCover.xyz, look);
+  bool hidden = dot(over, over) < uCover.w && dot(uCover.xyz, look) > 0.0;
+
+  if (!hidden && b < REACH && (ahead > 0.0 || from < REACH)) {
     float half_ = sqrt(REACH * REACH - h2);
     p += v * max(ahead - half_, 0.0);
-    // A different start for every pixel turns step edges into fine grain.
-    float jitter = hash3(ivec3(gl_FragCoord.xy, uFrame)).x;
+    // A different start for every pixel turns step edges into fine grain. Steps of the golden ratio spread the starts
+    // of one pixel evenly over time, so a few pictures in a row already average out.
+    float jitter = fract(hash3(ivec3(gl_FragCoord.xy, 0)).x + float(uFrame) * 0.618034);
     float r = length(p);
+    vec3 pull = p * bend(r, h2);
     for (int n = 0; n < uSteps; n++) {
       float dt = uStride * r;
       float thick = 0.045 + 0.0135 * r;
@@ -253,18 +271,18 @@ void main() {
       if (n == 0) dt *= 0.65 + 0.35 * jitter;
 
       vec3 p0 = p;
-      float soft = 1.0 - smoothstep(REACH * 0.55, REACH, r);
-      v += p * (-0.75 * h2 * soft / (r * r * r * r * r) * dt);
+      // The pull at the end of a step is the pull at the start of the next one.
+      v += pull * dt;
       p += v * dt;
       r = length(p);
-      soft = 1.0 - smoothstep(REACH * 0.55, REACH, r);
-      v += p * (-0.75 * h2 * soft / (r * r * r * r * r) * dt);
+      pull = p * bend(r, h2);
+      v += pull * dt;
 
       float y0 = p0.y, y1 = p.y;
       if (min(abs(y0), abs(y1)) < thick * 2.6 || y0 * y1 < 0.0) {
         float t = y0 * y1 < 0.0 ? y0 / (y0 - y1) : (abs(y0) < abs(y1) ? 0.0 : 1.0);
         vec3 q = mix(p0, p, t);
-        vec4 g = gas(q, normalize(v));
+        vec4 g = gas(q, normalize(v), eye);
         if (g.a > 0.0) {
           // Gas thins out as a Gaussian away from the plane; this is its exact amount along the step.
           float dy = y1 - y0;
@@ -297,7 +315,7 @@ void main() {
   l.smear = smoothstep(9.0, 4.0, b) * 0.8;
   float shadow = ahead > 0.0 ? 1.0 - smoothstep(EDGE - pixel * 0.7, EDGE + pixel * 0.7, b) : 0.0;
   if (caught) shadow = 1.0;
-  vec3 sky = background(d * uToDisk, turned(l), l.keep * uPixel / l.foot);
+  vec3 sky = !hidden && shadow < 1.0 && through > 0.002 ? background(d * uToDisk, turned(l), l.keep * uPixel / l.foot) : vec3(0.0);
 
   float out_ = max(b - EDGE, 0.0);
   float side = clamp(h.y / max(b, 1e-3), -1.0, 1.0);
@@ -317,6 +335,8 @@ void main() {
 }
 `;
 
+const seen = new Vector3();
+
 export class BlackHole {
   constructor(renderer, textures) {
     this.renderer = renderer;
@@ -334,6 +354,12 @@ export class BlackHole {
     this.sky = new WebGLCubeRenderTarget(768, { type: HalfFloatType, depthBuffer: false });
     this.pattern = 0;
     this.shear = 0;
+    this.part = 0;
+    this.stale = true; // the target holds nothing yet
+    this.wasFacing = new Quaternion();
+    // Four points on the rim of the disk, and where they were on screen in the last frame.
+    const fromDisk = diskRotation().transpose();
+    this.rim = [[1, 0], [0, 1], [-1, 0], [0, -1]].map(([x, z]) => ({ at: new Vector3(x, 0, z).multiplyScalar(DISK_OUTER).applyMatrix3(fromDisk), x: 0, y: 0 }));
     this.material = new ShaderMaterial({
       name: 'hole',
       vertexShader: FULLSCREEN,
@@ -353,6 +379,7 @@ export class BlackHole {
         uFlare: { value: 0 },
         uHover: { value: 0 },
         uStars: { value: 1 },
+        uCover: { value: new Vector4() },
         uFrame: { value: 0 },
         uSteps: { value: 150 },
         uStride: { value: 0.1 },
@@ -386,6 +413,7 @@ export class BlackHole {
 
   setSize(width, height) {
     this.target.setSize(Math.max(2, Math.round(width)), Math.max(2, Math.round(height)));
+    this.stale = true;
   }
 
   /** speed is 1 normally and lower for people who ask for less motion. */
@@ -397,16 +425,50 @@ export class BlackHole {
     uniforms.uTurn.value = this.pattern;
   }
 
-  /** still: hold the sampling grain in place. */
-  render(camera, tanHalf, still) {
+  /** How many pixels anything in here has moved on screen since the last frame, because the camera did. */
+  drift(camera, pixel) {
+    const same = Math.min(Math.abs(camera.quaternion.dot(this.wasFacing)), 1);
+    let most = (2 * Math.acos(same)) / pixel; // the stars
+    this.wasFacing.copy(camera.quaternion);
+    for (const point of this.rim) {
+      seen.copy(point.at).applyMatrix4(camera.matrixWorldInverse);
+      const scale = 1 / (Math.max(-seen.z, 1) * pixel);
+      most = Math.max(most, Math.hypot(seen.x * scale - point.x, seen.y * scale - point.y));
+      point.x = seen.x * scale;
+      point.y = seen.y * scale;
+    }
+    return most;
+  }
+
+  /**
+   * parts: with 2, every frame draws only half of the picture, the top or the bottom, as long as the view hardly
+   * moves. Everything in here is slow, so on a fast monitor that cannot be seen.
+   * cover: a world in the foreground that hides what is behind it. still: hold the sampling grain in place.
+   */
+  render(camera, tanHalf, { parts = 1, cover = null, still = false } = {}) {
+    const { target, renderer } = this;
     const { uniforms } = this.material;
-    uniforms.uFrame.value = still ? 7 : (uniforms.uFrame.value + 1) % 64;
+    const pixel = (2 * tanHalf) / target.height;
+    const whole = this.drift(camera, pixel) * parts > STILL || this.stale || parts < 2;
+    this.part = whole ? 0 : (this.part + 1) % parts;
+    this.stale = false;
+    if (this.part === 0) uniforms.uFrame.value = still ? 7 : (uniforms.uFrame.value + 1) % 64;
     uniforms.uInverseProjection.value.copy(camera.projectionMatrixInverse);
     uniforms.uCameraWorld.value.copy(camera.matrixWorld);
     uniforms.uCamera.value.copy(camera.position);
-    uniforms.uPixel.value = (2 * tanHalf) / this.target.height;
-    this.renderer.setRenderTarget(this.target);
-    this.quad.render(this.renderer);
+    uniforms.uPixel.value = pixel;
+    if (cover) {
+      seen.copy(cover.position).sub(camera.position);
+      uniforms.uCover.value.set(seen.x, seen.y, seen.z, (cover.radius * 0.97) ** 2);
+    } else {
+      uniforms.uCover.value.set(0, 0, 0, 0);
+    }
+    const from = Math.floor((target.height * this.part) / parts / 2) * 2; // even, for the shader's derivatives
+    const to = this.part === parts - 1 ? target.height : Math.floor((target.height * (this.part + 1)) / parts / 2) * 2;
+    target.scissorTest = !whole;
+    target.scissor.set(0, from, target.width, to - from);
+    renderer.setRenderTarget(target);
+    this.quad.render(renderer);
   }
 
   dispose() {

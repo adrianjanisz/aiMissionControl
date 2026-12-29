@@ -472,17 +472,29 @@ export function createSpace({ container, onSelect, onCore }) {
 
     placeLabels(dt);
     updateHover();
-    coreHover += ((hovered === 'core' || (synced && list.length === 0) ? 1 : 0) - coreHover) * (1 - Math.exp(-dt * 7));
+    const inviting = hovered === 'core' || (synced && list.length === 0) ? 1 : 0;
+    coreHover += (inviting - coreHover) * (1 - Math.exp(-dt * 7));
     flare *= Math.exp(-dt * 1.5);
     hole.material.uniforms.uHover.value = coreHover;
     hole.material.uniforms.uFlare.value = rig.calm ? 0 : flare;
     hole.update(dt, rig.calm ? 0.2 : 1);
 
-    hole.render(camera, TAN_HALF, rig.calm);
+    const changing = flare > 0.02 || Math.abs(inviting - coreHover) > 0.02; // the parts would differ in brightness
+    hole.render(camera, TAN_HALF, { parts: changing ? 1 : quality.parts, cover: foreground(), still: rig.calm });
     renderer.setRenderTarget(post.scene);
     renderer.clear();
     renderer.render(scene, camera);
     post.render(fade);
+  }
+
+  /** The world that hides most of the hole and the stars, if one is near. */
+  function foreground() {
+    let best = null;
+    for (let n = 0; n < list.length; n++) {
+      const { world } = list[n];
+      if (world.solid && (!best || world.fine < best.fine)) best = world;
+    }
+    return best;
   }
 
   /** Forgets worlds that have crossed the horizon; the hole brightens as each goes in. */
