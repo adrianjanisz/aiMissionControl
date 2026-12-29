@@ -15,6 +15,7 @@ src/main/       Node side: window, agent engine, saving to disk
   notices.js    Notifications, one at a time, so a click opens the right chat
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
+  helpers.js    What works beside a conversation: subagents and background commands
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
@@ -41,7 +42,8 @@ interface Agent {
   name: string;            // user text, never trusted as HTML
   cwd: string;             // the agent's own folder
   status: Status;
-  activity: string;        // short and human: "Editing essay.md". '' when quiet
+  activity: string;        // short and human: "Editing essay.md". '' when quiet. When the turn is over but a helper still
+                           // works: "Still running: <name>". Claude then goes on by itself when that is done
   elsewhere: '' | 'busy' | 'waiting'; // the Claude app has it in use, so nothing can be sent or stopped from here.
                            // status is then 'working' or 'needs', with pending null
   canOpen: boolean;        // there is a saved chat, so openInClaude can work
@@ -50,10 +52,19 @@ interface Agent {
   effort: Effort;          // always a level, also while the model has none to choose from
   createdAt: number;       // ms
   updatedAt: number;       // ms
-  helpers: { id: string; name: string; status: 'working' | 'done' | 'error' }[]; // subagents, drawn as moons
+  helpers: Helper[];       // drawn as moons. Finished ones stay for a few seconds
   pending: Pending | null; // the oldest unanswered request
   pendingCount: number;
   turns: number;
+}
+
+interface Helper {         // works beside the conversation
+  id: string;              // the SDK's task_id
+  name: string;
+  kind: 'helper' | 'command'; // a subagent, or a command left running in the background. One the turn waits for is not listed
+  status: 'working' | 'done' | 'error';
+  activity: string;        // "Reading notes.md". '' when not known
+  startedAt: number;       // ms
 }
 
 type Mode = 'default' | 'acceptEdits' | 'auto' | 'plan'; // auto: Claude Code judges each step itself and only asks when unsure
@@ -136,7 +147,7 @@ addPicture(id, { name, data: ArrayBuffer }): Promise<Picture> // for the next me
 removePicture(id, pictureId): Promise<void> // one that was not sent after all
 draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden
 saveDraft(id, { text, pictures: string[] }): Promise<void> // send() clears it by itself, and leaves it when sending fails
-interrupt(id): Promise<void>
+interrupt(id): Promise<void>         // ends the turn. What runs in the background goes on
 respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
   // a plan:     { allow: true, mode?: Mode } goes on in that mode, or in `next`. With allow: false it stays in plan
@@ -147,7 +158,7 @@ models(): Promise<Model[]>           // only the default until the user is signe
 setModel(id, model): Promise<void>   // from the next reply on. Without the current effort level it gets the next lower one
 setEffort(id, effort): Promise<void> // from the next reply on
 markSeen(id): Promise<void>          // done -> idle
-hide(id): Promise<void>              // off the map ({ type: 'removed' }), the chat stays
+hide(id): Promise<void>              // off the map ({ type: 'removed' }), the chat stays. Rejects while anything still runs
 hidden(): Promise<{ id, name, cwd }[]> // ask again on { type: 'hidden' }
 unhide(id): Promise<void>
 removal(id): Promise<Removal>        // ask before showing the confirmation

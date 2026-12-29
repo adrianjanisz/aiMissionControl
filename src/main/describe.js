@@ -97,10 +97,23 @@ export function requestDetail(tool, input = {}, cwd = '') {
   return JSON.stringify(input, null, 2);
 }
 
+// What Claude is told when something goes on in the background. It is full of ids and notes to Claude itself.
+const BEHIND = /^(Async agent launched|Command (running in background|was moved to the background|was manually backgrounded))/;
+
 /** Tool results arrive as text, or as a list of blocks. */
 export function resultText(content, max) {
   const text = Array.isArray(content)
     ? content.map((block) => (block.type === 'text' ? block.text : `[${block.type}]`)).join('\n')
     : String(content ?? '');
+  if (BEHIND.test(text)) return 'It runs in the background.';
   return text.length > max ? `${text.slice(0, max)}\n… ${text.length - max} more characters` : text;
+}
+
+/** What a program printed, without its colours, and with only the last state of a line it kept rewriting. */
+export function plainText(text) {
+  return text
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+    .replace(/\u001b(?:\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])/g, '')
+    .replace(/\r+\n/g, '\n')
+    .replace(/[^\n]*\r(?=[^\n])/g, '');
 }

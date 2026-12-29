@@ -8,7 +8,7 @@ import { toModels } from '../src/main/claude.js';
 import { Engine } from '../src/main/engine.js';
 import { Saves } from '../src/main/saves.js';
 import { EFFORTS } from '../src/renderer/efforts.js';
-import { fakeClaude, ok, says, tick } from './fakes.js';
+import { command, ended, fakeClaude, ok, says, tick } from './fakes.js';
 
 const folder = mkdtempSync(path.join(tmpdir(), 'eh-shared-'));
 const DAY = 86_400_000;
@@ -461,4 +461,40 @@ test('going back to an earlier message in the Claude app keeps the planet and sh
   await other.engine.syncChats(both.list());
   assert.deepEqual(other.engine.list().map((agent) => agent.id), ['b']);
   other.engine.shutdown();
+});
+
+test('changes in the Claude app wait for work in the background, but a chat that goes on there ends it', async () => {
+  const { engine, chats, runs, texts } = setup();
+  const agent = () => engine.list()[0];
+  chats.add('a', 'Slip app', { mode: 'default', listed: true });
+  await engine.syncChats(chats.list());
+  await engine.watch('a');
+  await engine.send('a', 'Serve it');
+  runs[0].say({ ...command('b', 'Serve'), session_id: 'a' });
+  runs[0].say({ ...ok, session_id: 'a' });
+  await tick();
+
+  // Its settings wait until it is done, and so does leaving the map.
+  chats.change('a', { mode: 'plan', archived: true });
+  await engine.syncChats(chats.list());
+  assert.deepEqual([runs[0].closed, agent().mode, agent().activity], [false, 'default', 'Still running: Serve']);
+  // Its own rows about it are not news from elsewhere.
+  chats.write('a', 'user', [{ type: 'text', text: '<task-notification>b</task-notification>' }], Date.now() + 1);
+  await engine.syncChats(chats.list());
+  assert.equal(runs[0].closed, false);
+  runs[0].say({ ...ended('b'), session_id: 'a' });
+  await tick(20);
+  chats.change('a', { archived: false });
+  await engine.syncChats(chats.list());
+  assert.deepEqual([runs[0].closed, agent().mode], [true, 'plan']);
+
+  await engine.send('a', 'Serve it again');
+  runs[1].say({ ...command('c', 'Serve'), session_id: 'a' });
+  runs[1].say({ ...ok, session_id: 'a' });
+  await tick(20);
+  chats.write('a', 'user', 'Make it red', Date.now());
+  await engine.syncChats(chats.list());
+  assert.equal(runs[1].closed, true);
+  assert.deepEqual(texts('a').slice(-2), ['Make it red', 'This chat went on in the Claude app, so "Serve" was stopped here.']);
+  engine.shutdown();
 });

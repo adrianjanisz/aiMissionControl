@@ -21,7 +21,8 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Permissions are the same as in the Claude app. **Auto** runs what it judges lower-risk and rarely asks, **Manual** asks before edits and most commands, **Accept edits** changes files without asking, and **Plan** makes a plan first. Some older models do not have Auto.
 - When a plan is ready you read it, then start it or say what should change. It goes on with the permissions the chat had before Plan, or with **Auto** if it began there. You can pick others right there.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
-- Closing the window while agents are working keeps them running in the tray.
+- Closing the window while agents are working keeps them running in the tray. That includes helpers and commands Claude left running in the background: the chat stays open until they are done, and then Claude tells you how it went.
+- **Stop** ends what Claude is doing right now. What runs in the background goes on.
 - While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.
 - The window opens where you left it, on the same monitor and at the same size.
 - Right-click a text field for Cut, Copy, Paste and spelling suggestions, or a link to copy its address.
@@ -42,7 +43,7 @@ Your Claude Code chats are on the map too, whether they started in the Claude ap
 
 - The map catches up every time you open it: chats you used or made elsewhere are there, and ones you archived or deleted in the Claude app are gone. Only chats you hid yourself stay hidden.
 - **Open in Claude** shows a chat from here in the Claude app. Chats made here only appear there once you do.
-- While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done.
+- While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done. If you do, what still ran in the background here is stopped.
 - Chats from the Claude app keep the permissions, model and effort they have there. What you change here, the name too, may not change there.
 - Deleting one of these chats deletes its messages for both. The Claude app may still list it.
 - Side chats stay in the chat you opened them from, so they are not on the map.

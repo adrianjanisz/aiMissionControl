@@ -6,7 +6,7 @@ import { createModelPicker } from './model.js';
 import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
 import { createTranscript } from './transcript.js';
-import { MODES, STATUS_WORDS, baseName } from './words.js';
+import { MODES, baseName, statusWord, stillRuns } from './words.js';
 
 const MIN_WIDTH = 360;
 const START_WIDTH = 460;
@@ -22,9 +22,9 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const name = button({ class: 'head-name', title: 'Rename (F2)' });
   const nameInput = h('input', { class: 'field head-rename', type: 'text', maxlength: 80, 'aria-label': 'Name', hidden: true });
   const statusIcon = h('span', { class: 'head-status-icon' });
-  const statusWord = h('span', { class: 'head-status-word' });
+  const statusName = h('span', { class: 'head-status-word' });
   const activity = h('span', { class: 'head-activity' });
-  const status = h('p', { class: 'head-status' }, statusIcon, statusWord, activity);
+  const status = h('p', { class: 'head-status' }, statusIcon, statusName, activity);
   const folderName = h('span');
   const folder = button({ class: 'head-link' }, icon('folder'), folderName);
   const claudeWord = h('span');
@@ -233,7 +233,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
       });
       deletion = view;
     }
-    deletion.setBusy(isRunning(agent()));
+    deletion.setBusy(isRunning(agent()) || stillRuns(agent()));
     menu.replaceChildren(deletion.el);
     deletion.focus();
   }
@@ -276,8 +276,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     setText(name, it.name || 'Unnamed agent');
     status.dataset.status = it.status;
     setIcon(statusIcon, it.status);
-    const word = STATUS_WORDS[it.status] ?? it.status;
-    setText(statusWord, word);
+    const word = statusWord(it);
+    setText(statusName, word);
     setText(activity, it.activity.toLowerCase() === word.toLowerCase() ? '' : it.activity);
     activity.title = it.activity;
     setText(folderName, baseName(it.cwd));
@@ -289,7 +289,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     if (mode.value !== it.mode) mode.value = it.mode;
     mode.title = MODES.find((entry) => entry.value === it.mode)?.about ?? '';
     picker.set({ model: it.model ?? '', effort: it.effort, busy: isRunning(it) });
-    deletion?.setBusy(isRunning(it));
+    deletion?.setBusy(isRunning(it) || stillRuns(it));
     composer.setStatus(it.status, it.elsewhere);
     transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null);
   }

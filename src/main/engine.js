@@ -6,7 +6,8 @@ import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
 import { answerOf, Commands, whyNot } from './commands.js';
 import { MODES as MODE_WORDS } from '../renderer/ui/words.js';
 import { isInside } from './deleting.js';
-import { clip, describeTool, requestDetail, resultText } from './describe.js';
+import { clip, describeTool, plainText, requestDetail, resultText } from './describe.js';
+import { Helpers, listed } from './helpers.js';
 import { itemsFromRows, lastTime, rowsAfter } from './history.js';
 import { nameFromPrompt } from './naming.js';
 import { askQuietly } from './quiet.js';
@@ -26,8 +27,8 @@ const ONLY_DEFAULT = [{ value: '', name: 'Default', description: 'Your accountâ€
 
 const OUTPUT_LIMIT = 8_000; // characters of a tool's output kept in the transcript
 const IDLE_CLOSE = 5 * 60_000; // a quiet agent's process is closed after this, and resumed on the next message
+const END_PATIENCE = 2_000; // for background work to stop, and then for its Claude to go
 const STOP_PATIENCE = 8_000; // how long Stop waits before closing the process
-const HELPER_LINGER = 4_000; // how long a finished helper stays on the map
 
 const ELSEWHERE = {
   busy: ['working', 'In the Claude app'],
@@ -199,8 +200,9 @@ export class Engine extends EventEmitter {
         agent.claiming = null;
       });
       await agent.claiming;
-      this.#get(id); // it may have gone in the meantime
     }
+    if (agent.closing) await agent.closing; // two of them would write to the same chat
+    this.#get(id); // it may have gone in the meantime
     if (agent.leaving) throw new Error('This chat is being deleted.');
     if (agent.unnamed) this.#nameAfter(agent, message);
     this.#put(agent, { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), at: Date.now() });
@@ -241,16 +243,40 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const { live } = agent;
     if (!live || live.stopping || (agent.state !== 'working' && !agent.pendings.size)) return;
+    if (agent.state !== 'working') {
+      // The turn is over, so it is a helper that waits for an answer.
+      const asking = [...agent.pendings.values()].map((pending) => pending.by).filter(Boolean);
+      this.#dismiss(agent, 'The user stopped this.');
+      await Promise.all(asking.map((helperId) => this.stopHelper(id, helperId)));
+      return;
+    }
     live.stopping = true;
     this.#set(agent, { activity: 'Stopping' });
-    this.#dismiss(agent, 'The user stopped this turn.');
+    // What runs in the background goes on, and so do its questions.
+    this.#dismiss(agent, 'The user stopped this turn.', (by) => !agent.helpers.isBehind(by));
     const force = setTimeout(() => {
       if (agent.live !== live || !live.stopping) return;
+      const cut = agent.helpers.running;
       this.#close(agent);
       this.#stopped(agent);
+      if (cut.length) this.#note(agent, 'info', `Claude did not react, so ${listed(cut)} had to stop too.`);
     }, STOP_PATIENCE);
     live.forceTimer = force;
     await live.query.interrupt().catch(() => {});
+  }
+
+  /** Ends one helper or background command. The rest of the chat goes on. */
+  async stopHelper(id, helperId) {
+    const agent = this.#get(id);
+    if (!agent.helpers.isRunning(helperId)) return;
+    agent.helpers.setStopping(helperId, true);
+    try {
+      await agent.live.query.stopTask(helperId);
+    } catch {
+      if (!agent.helpers.isRunning(helperId)) return; // it ended by itself in the meantime
+      agent.helpers.setStopping(helperId, false);
+      throw new Error('Claude could not stop it. Try again.');
+    }
   }
 
   /** What was written in this chat and not sent yet. */
@@ -380,11 +406,18 @@ export class Engine extends EventEmitter {
   hide(id) {
     const agent = this.#get(id);
     if (agent.state === 'working') throw new Error('It is still working. Wait until it is done, or stop it first.');
+    this.#checkNothingRuns(agent);
     agent.hidden = true;
     this.#close(agent);
     this.#saves.saveAgents(this.#saved);
     this.emit('event', { type: 'removed', id });
     this.emit('event', { type: 'hidden' });
+  }
+
+  #checkNothingRuns({ helpers: { running } }) {
+    if (!running.length) return;
+    const advice = running.length > 1 ? 'Stop them first, or wait until they are done.' : 'Stop it first, or wait until it is done.';
+    throw new Error(`${listed(running, 'is', 'are')} still running. ${advice}`);
   }
 
   hidden = () =>
@@ -424,8 +457,12 @@ export class Engine extends EventEmitter {
     }
     if (withFolder && (!made || shared)) throw new Error('That folder has to stay. Nothing was deleted.');
     const wasLive = agent.live !== null;
-    this.#close(agent);
+    const cut = agent.helpers.running;
+    const closing = this.#close(agent);
     if (agent.state === 'working') this.#stopped(agent);
+    else if (cut.length) this.#note(agent, 'info', `You stopped ${listed(cut)}.`);
+
+    await closing;
 
     // The folder goes first: it is the part that can fail, and then the chat is still there.
     if (withFolder) {
@@ -461,11 +498,17 @@ export class Engine extends EventEmitter {
   /** The SDK's side of a chat that is open right now, or null. */
   running = () => [...this.#agents.values()].find((agent) => agent.live)?.live.query ?? null;
 
-  isBusy = () => [...this.#agents.values()].some((agent) => agent.state === 'working' || agent.pendings.size > 0);
+  isBusy = () => [...this.#agents.values()].some((agent) => isAtWork(agent) || agent.pendings.size > 0);
 
+  /** Everything is saved at once. Resolves when what ran in the background has ended too. */
   shutdown() {
-    for (const agent of this.#agents.values()) this.#close(agent);
+    const agents = [...this.#agents.values()];
+    const closing = agents.map((agent) => {
+      agent.cut = agent.helpers.running; // said when the app opens again
+      return this.#close(agent);
+    });
     this.#saves.flush();
+    return Promise.all(closing);
   }
 
   // ---- Chats from other Claude windows ----
@@ -504,6 +547,7 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     if (agent.leaving) throw new Error('This chat is being deleted.');
     if (agent.state === 'working') throw new Error('It is still working here. Wait until it is done, or stop it first.');
+    this.#checkNothingRuns(agent);
     if (!agent.sessionId) throw new Error('Send a message first. Then there is a chat to open.');
     if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
     if (agent.live) {
@@ -549,11 +593,18 @@ export class Engine extends EventEmitter {
 
   /** Going back to an earlier message in the Claude app starts a new file. It is still the same chat. */
   #moveOn(agent, chat) {
+    const cut = agent.helpers.running;
     this.#close(agent);
     Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0 });
     if (agent.imported) Object.assign(agent, { items: [], loaded: false });
+    this.#sayCut(agent, cut);
     this.#changed(agent, chat.updatedAt);
     this.emit('event', { type: 'history', id: agent.id });
+  }
+
+  /** Its process here did not know what was said there, so it had to go, with everything it still ran. */
+  #sayCut(agent, cut) {
+    if (cut.length) this.#note(agent, 'info', `This chat went on in the Claude app, so ${listed(cut, 'was', 'were')} stopped here.`);
   }
 
   #follow(agent, chat) {
@@ -570,13 +621,13 @@ export class Engine extends EventEmitter {
     }
     const archived = chat.archived || (agent.listed && chat.listed === false);
     if (chat.listed) agent.listed = true;
-    if (archived !== agent.archived && agent.state !== 'working') {
+    if (archived !== agent.archived && !isAtWork(agent)) {
       agent.archived = archived;
       if (agent.hidden) this.emit('event', { type: 'hidden' });
       else if (archived) this.emit('event', { type: 'removed', id: agent.id });
       this.#changed(agent, chat.updatedAt);
     }
-    if (agent.state !== 'working') this.#followSettings(agent, chat);
+    if (!isAtWork(agent)) this.#followSettings(agent, chat); // otherwise the next look does it
     if (!chat.title || chat.title === agent.title || chat.title === agent.oldTitle) return;
     Object.assign(agent, { title: chat.title, oldTitle: '', name: clip(chat.title.replace(/\s+/g, ' ').trim(), 60), unnamed: false });
     this.#changed(agent, chat.updatedAt);
@@ -625,9 +676,15 @@ export class Engine extends EventEmitter {
       agent.loaded = true;
     } else {
       const shown = this.#items(agent);
-      for (const item of itemsFromRows(news, { ...options, known: (id) => shown.findLast((other) => other.id === id) })) this.#put(agent, item);
+      const items = itemsFromRows(news, { ...options, known: (id) => shown.findLast((other) => other.id === id) });
+      for (const item of items) this.#put(agent, item);
+      const cut = agent.helpers.running;
       // The process that is open here has not heard any of this, so the next message starts a new one.
-      this.#close(agent);
+      // Rows without anything to show can be its own, about what it runs in the background.
+      if (items.length || !cut.length) {
+        this.#close(agent);
+        this.#sayCut(agent, cut);
+      }
     }
     agent.syncedAt = Math.max(agent.syncedAt, lastTime(news));
     this.#saves.saveAgents(this.#saved);
@@ -667,7 +724,7 @@ export class Engine extends EventEmitter {
   }
 
   #blank(saved) {
-    return {
+    const agent = {
       imported: false, // it came from another Claude window
       shared: false, // other Claude windows can have it open
       elsewhere: '', // what one of them is doing with it: '' | busy | waiting
@@ -685,7 +742,9 @@ export class Engine extends EventEmitter {
       activity: '',
       items: null, // read from disk when first needed
       pendings: new Map(),
-      helpers: new Map(),
+      helpers: null,
+      cut: null, // what still ran in the background when the app closed
+      closing: null, // resolves when the last process has let go of the chat
       live: null, // the running query
       idleTimer: null,
       leaving: null, // set while it is being deleted
@@ -698,6 +757,11 @@ export class Engine extends EventEmitter {
       added: new Map(), // picture id -> what the page called it, since the app was opened
       ...saved,
     };
+    agent.helpers = new Helpers({
+      onChange: () => this.#changed(agent),
+      onEnd: (ended) => this.#helperEnded(agent, ended),
+    });
+    return agent;
   }
 
   #restore(saved) {
@@ -735,10 +799,10 @@ export class Engine extends EventEmitter {
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
     if (saved.state === 'error') Object.assign(agent, { state: 'error', activity: 'Stopped with an error' });
-    if (saved.state === 'working') {
-      this.#note(agent, 'info', 'The app closed while this was running. Send a message to carry on.');
-      this.#saves.saveAgents(this.#saved); // so this is only said once
-    }
+    const cut = saved.running ?? [];
+    if (saved.state === 'working') this.#note(agent, 'info', 'The app closed while this was running. Send a message to carry on.');
+    else if (cut.length) this.#note(agent, 'info', `The app closed while ${listed(cut, 'was', 'were')} still running. Send a message to carry on.`);
+    if (saved.state === 'working' || cut.length) this.#saves.saveAgents(this.#saved); // so this is only said once
   }
 
   #saved = () =>
@@ -772,12 +836,16 @@ export class Engine extends EventEmitter {
       syncedAt: agent.syncedAt,
       state: agent.state,
       ...((agent.draft.text || agent.draft.pictures.length) && { draft: agent.draft }),
+      running: agent.cut ?? agent.helpers.running,
     }));
 
   #view(agent) {
     const pending = agent.pendings.values().next().value?.view ?? null;
     const elsewhere = agent.state === 'working' ? '' : agent.elsewhere;
-    const [status, activity] = pending ? ['needs', pending.activity] : (ELSEWHERE[elsewhere] ?? [agent.state, agent.activity]);
+    const { views: helpers, running } = agent.helpers;
+    const more = running.length > 1 ? ` and ${running.length - 1} more` : '';
+    const quiet = running.length && agent.state !== 'working' ? `Still running: ${running[0]}${more}` : agent.activity;
+    const [status, activity] = pending ? ['needs', pending.activity] : (ELSEWHERE[elsewhere] ?? [agent.state, quiet]);
     return {
       id: agent.id,
       name: agent.name,
@@ -791,7 +859,7 @@ export class Engine extends EventEmitter {
       effort: agent.effort,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
-      helpers: [...agent.helpers.values()],
+      helpers,
       pending: pending && pending.request,
       pendingCount: agent.pendings.size,
       turns: agent.turns,
@@ -855,6 +923,7 @@ export class Engine extends EventEmitter {
         tools: { type: 'preset', preset: 'claude_code' },
         settingSources: sourcesOf(agent.trusted),
         includePartialMessages: true,
+        perTaskStopAffordance: true, // Stop ends the turn. What runs in the background is stopped one by one
         canUseTool: (tool, toolInput, context) => this.#ask(agent, live, tool, toolInput, context),
         stderr: (text) => {
           live.errors = (live.errors + text).slice(-2_000);
@@ -865,7 +934,7 @@ export class Engine extends EventEmitter {
         ...(agent.sessionId && { resume: agent.sessionId }),
       },
     });
-    this.#listen(agent, live);
+    live.over = this.#listen(agent, live);
     return live;
   }
 
@@ -873,16 +942,19 @@ export class Engine extends EventEmitter {
     let problem = '';
     try {
       for await (const message of live.query) {
-        if (live.closed) return;
-        this.#receive(agent, live, message);
+        if (!live.closed) this.#receive(agent, live, message); // leaving the loop would end it before its work is stopped
       }
     } catch (error) {
       problem = error?.message ?? String(error);
     }
     if (live.closed) return;
+    const cut = agent.helpers.running;
     this.#close(agent);
     if (live.stopping) return this.#stopped(agent);
-    if (agent.state !== 'working') return;
+    if (agent.state !== 'working') {
+      if (cut.length) this.#fail(agent, `Claude stopped unexpectedly, so it will not hear from ${listed(cut)}. Send a message to carry on.`);
+      return;
+    }
     if (/no conversation found/i.test(`${problem} ${live.errors}`)) {
       agent.sessionId = '';
       this.#fail(agent, "This chat's memory could not be loaded. Send your message again to start fresh in the same folder.");
@@ -891,22 +963,37 @@ export class Engine extends EventEmitter {
     }
   }
 
+  /** Resolves when it has let go of everything. */
   #close(agent) {
     const { live } = agent;
     clearTimeout(agent.idleTimer);
-    if (!live) return;
+    if (!live) return agent.closing;
     agent.live = null;
     live.closed = true;
     clearTimeout(live.forceTimer);
     this.#settleText(agent, live);
     this.#dismiss(agent, 'The chat was closed.');
+    const left = agent.helpers.runningIds;
     agent.helpers.clear();
-    live.input.end();
-    try {
-      live.query.close();
-    } catch {
-      // Already gone.
-    }
+    const end = () => {
+      live.input.end();
+      try {
+        live.query.close();
+      } catch {
+        // Already gone.
+      }
+    };
+    if (!left.length) return end();
+    // On Windows a command goes on without the Claude that started it, so it has to be stopped by name first.
+    // Claude says yes before it has done that, and only does it when this app lives until Claude itself is gone.
+    const stopped = Promise.allSettled(left.map(async (id) => live.query.stopTask(id)));
+    agent.closing = within(stopped, END_PATIENCE)
+      .then(end)
+      .then(() => within(live.over, END_PATIENCE))
+      .then(() => {
+        agent.closing = null;
+      });
+    return agent.closing;
   }
 
   #fail(agent, text) {
@@ -931,7 +1018,8 @@ export class Engine extends EventEmitter {
   // ---- Approvals and questions ----
 
   #ask(agent, live, tool, input, context) {
-    if (live.stopping || live.closed) {
+    const by = context.agentID ?? '';
+    if (live.closed || (live.stopping && !agent.helpers.isBehind(by))) {
       return Promise.resolve({ behavior: 'deny', message: 'The user stopped this turn.', interrupt: true });
     }
     return new Promise((done) => {
@@ -943,14 +1031,15 @@ export class Engine extends EventEmitter {
       };
       const deny = (message, interrupt = false) => settle({ behavior: 'deny', message, interrupt });
       // A helper can make a plan too, but that one is not about the mode of the whole chat.
-      const isPlan = tool === 'ExitPlanMode' && !context.agentID;
+      const isPlan = tool === 'ExitPlanMode' && !by;
       let view;
       if (tool === 'AskUserQuestion') view = questionView(id, input);
       else if (isPlan) view = planView(id, input, this.#afterPlan(agent));
-      else view = permissionView(id, tool, input, context, agent.cwd);
+      else view = permissionView(id, tool, input, context, agent.cwd, agent.helpers.name(by));
 
       agent.pendings.set(id, {
         view,
+        by,
         dismiss: (message) => deny(message, true),
         answer: (response) => {
           if (tool === 'AskUserQuestion') {
@@ -997,8 +1086,8 @@ export class Engine extends EventEmitter {
     settle({ behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode, destination: 'session' }] });
   }
 
-  #dismiss(agent, message) {
-    for (const pending of [...agent.pendings.values()]) pending.dismiss(message);
+  #dismiss(agent, message, which = () => true) {
+    for (const pending of [...agent.pendings.values()]) if (which(pending.by)) pending.dismiss(message);
   }
 
   // ---- Messages from Claude ----
@@ -1053,21 +1142,29 @@ export class Engine extends EventEmitter {
     if (message.subtype === 'informational' && message.level !== 'info' && message.content) {
       this.#note(agent, message.level === 'warning' ? 'error' : 'info', message.content);
     }
-    if (message.ambient || message.skip_transcript) return;
-    if (message.subtype === 'task_started' && (message.task_type === 'local_agent' || message.subagent_type)) {
-      agent.helpers.set(message.task_id, { id: message.task_id, name: clip(message.description, 40), status: 'working' });
-      this.#changed(agent);
-    }
-    if (message.subtype === 'task_notification' && agent.helpers.has(message.task_id)) {
-      const helper = agent.helpers.get(message.task_id);
-      const ended = { ...helper, status: message.status === 'completed' ? 'done' : 'error' };
-      agent.helpers.set(message.task_id, ended);
-      this.#changed(agent);
-      setTimeout(() => {
-        // Leave it alone if the same helper was started again.
-        if (agent.helpers.get(message.task_id) === ended && agent.helpers.delete(message.task_id)) this.#changed(agent);
-      }, HELPER_LINGER).unref?.();
-    }
+    // A turn nobody asked for: something in the background ended, and Claude goes on by itself.
+    if (message.subtype === 'init' && agent.state !== 'working') this.#busy(agent, live, 'Thinking');
+    agent.helpers.receive(message);
+  }
+
+  /** Something that ran in the background ended. Its step in the conversation only said that it had started. */
+  async #helperEnded(agent, { id, name, kind, toolUseId, how, summary }) {
+    if (agent.live && agent.state !== 'working') this.#rest(agent, agent.live); // Claude answers this in a moment
+    const words = { completed: `"${name}" is done.`, failed: `"${name}" failed.`, stopped: `"${name}" was stopped.`, 'by you': `You stopped "${name}".` };
+    // In the middle of a turn that line would only be in the way.
+    if (how === 'by you' || agent.state !== 'working') this.#note(agent, 'info', words[how]);
+    const over = how === 'completed' || how === 'failed' ? summary : 'It was stopped.';
+    const output = (kind === 'command' && (await this.#outputOf(agent, id))) || over;
+    const step = this.#items(agent).findLast((item) => item.id === toolUseId);
+    if (step) this.#put(agent, { ...step, status: how === 'completed' ? 'ok' : 'error', output: resultText(output, OUTPUT_LIMIT) });
+  }
+
+  /** The end of what a command has printed so far, or ''. */
+  async #outputOf(agent, taskId) {
+    // Missing from the SDK's types, though they describe the request behind it. Without it there is just nothing to show.
+    const found = await agent.live?.query.getTaskOutput?.(taskId).catch(() => null);
+    if (!found?.output) return '';
+    return `${found.truncated ? 'â€¦ only the end is shown\n' : ''}${plainText(found.output)}`;
   }
 
   /** What a command answered without asking a model. */
@@ -1166,6 +1263,7 @@ export class Engine extends EventEmitter {
 
   #receiveResult(agent, live, message) {
     this.#settleText(agent, live);
+    agent.helpers.turnOver();
     live.warned = false;
     agent.turns += 1;
     if (live.stopping) {
@@ -1190,7 +1288,8 @@ export class Engine extends EventEmitter {
     clearTimeout(agent.idleTimer);
     agent.idleTimer = setTimeout(() => {
       if (agent.live !== live || agent.state === 'working' || agent.pendings.size) return;
-      if ([...agent.helpers.values()].some((helper) => helper.status === 'working')) return this.#rest(agent, live);
+      // Claude would never hear how it ended.
+      if (agent.helpers.running.length) return this.#rest(agent, live);
       this.#close(agent);
     }, this.#idleClose);
     agent.idleTimer.unref?.();
@@ -1200,7 +1299,14 @@ export class Engine extends EventEmitter {
 /** Not on the map. */
 const isAway = (agent) => agent.archived || agent.hidden;
 
-function permissionView(id, tool, input, context, cwd) {
+/** Waits for a promise, but not longer than this. */
+const within = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(done, ms).unref?.())]);
+
+/** A turn is running, or something in the background still is. */
+const isAtWork = (agent) => agent.state === 'working' || agent.helpers.running.length > 0;
+
+/** helper: the name of the one that asks, or '' */
+function permissionView(id, tool, input, context, cwd, helper) {
   const { ask } = describeTool(tool, input, cwd);
   const outside = context.blockedPath ? `This is outside its folder: ${context.blockedPath}` : '';
   const why = input.description || context.description || context.decisionReason || '';
@@ -1211,7 +1317,7 @@ function permissionView(id, tool, input, context, cwd) {
       kind: 'permission',
       tool,
       title: ask,
-      description: [why, outside].filter(Boolean).join('\n'),
+      description: [helper && `Asked by the helper "${helper}".`, why, outside].filter(Boolean).join('\n'),
       detail: requestDetail(tool, input, cwd),
       canAlways: Boolean(context.suggestions?.length) && !context.suppressAlwaysAllowRule,
       careful: context.defaultToNo === true,

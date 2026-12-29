@@ -138,6 +138,10 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     return id;
   }
 
+  const helper = (name, activity, minutes, extra = {}) => ({
+    id: uid('h'), name, kind: 'helper', status: 'working', activity, startedAt: Date.now() - minutes * MIN, ...extra,
+  });
+
   const permission = () => ({
     id: uid('p'),
     kind: 'permission',
@@ -181,7 +185,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
 
   const SEEDS = [
     ['History essay', 'needs', { activity: 'Has a question', pending: question(), pendingCount: 1 }],
-    ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [{ id: 'h1', name: 'Check links', status: 'working' }, { id: 'h2', name: 'Find photos', status: 'working' }] }],
+    ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [helper('Check links', 'Reading index.html', 2.4), helper('Find photos', 'Searching the web', 1.1)] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
     ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'In the Claude app', elsewhere: 'busy' }],
     ['Karambit skins', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', mode: 'plan', activity: 'Has a plan for you', pending: plan(), pendingCount: 1 }],
@@ -190,7 +194,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms' }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
     ['Summer budget', 'idle'],
-    ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [{ id: 'h3', name: 'Check accents', status: 'working' }] }],
+    ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [helper('Check accents', 'Reading deck-03.csv', 0.5)] }],
     ['Trip to Kraków', 'idle'],
     ['Resume rewrite', 'done', { activity: 'Finished' }],
     ['Physics problem set about rotating reference frames', 'working', { activity: 'Reading chapter-11.pdf' }],

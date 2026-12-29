@@ -1,12 +1,22 @@
 // Every phrase that is worked out from data lives here, away from the DOM.
 
-export const STATUS_WORDS = {
+const STATUS_WORDS = {
   idle: 'Ready',
   working: 'Working',
   needs: 'Needs you',
   done: 'Finished',
   error: 'Stopped with an error',
 };
+
+const isOn = (helper) => helper.status === 'working';
+
+/** Something still runs in the background, also when the turn is over. */
+export const stillRuns = (agent) => agent.helpers.some(isOn);
+
+/** Helpers are at work, and Claude goes on when they are done. A command can be a server that never ends, so it does not count. */
+export const awaitsHelpers = (agent) => agent.helpers.some((helper) => isOn(helper) && helper.kind === 'helper');
+
+export const statusWord = (agent) => (agent.status === 'done' && stillRuns(agent) ? 'Replied' : (STATUS_WORDS[agent.status] ?? agent.status));
 
 /** The same choices, words and order as in the Claude app. */
 export const MODES = [

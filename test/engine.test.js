@@ -159,7 +159,9 @@ test('helpers come and go without filling the transcript', async () => {
   runs[0].say({ type: 'system', subtype: 'task_started', task_id: 'a1', task_type: 'local_agent', description: 'Check links' });
   runs[0].say({ ...says('m9', { type: 'text', text: 'inner talk' }), parent_tool_use_id: 't1' });
   await tick();
-  assert.deepEqual(engine.list()[0].helpers, [{ id: 'a1', name: 'Check links', status: 'working' }]);
+  const [{ startedAt, ...helper }] = engine.list()[0].helpers;
+  assert.deepEqual(helper, { id: 'a1', name: 'Check links', kind: 'helper', status: 'working', activity: '' });
+  assert.ok(Date.now() - startedAt < 1000);
   assert.ok(!engine.transcript(id).some((item) => item.text === 'inner talk'));
   runs[0].say({ type: 'system', subtype: 'task_notification', task_id: 'a1', status: 'completed', summary: '' });
   await tick();

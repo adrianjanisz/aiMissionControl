@@ -3,6 +3,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nati
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { MOST } from '../renderer/picture-kinds.js';
+import { awaitsHelpers, stillRuns } from '../renderer/ui/words.js';
 import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
@@ -274,7 +275,8 @@ function startEngine() {
     // The Claude app speaks for itself. An older notification about this chat is no longer true.
     if (elsewhere || before?.elsewhere || isWatched() || status === 'working' || status === 'idle') return void notices?.drop(id);
     if (status === 'needs') callOver(id, `${name} needs you`, activity);
-    if (status === 'done') callOver(id, `${name} finished`, 'Open it to see the result.');
+    // With helpers at work Claude goes on by itself, and this is said when that is done.
+    if (status === 'done' && !awaitsHelpers(event.agent)) callOver(id, `${name} finished`, stillRuns(event.agent) ? activity : 'Open it to see the result.');
     if (status === 'error') callOver(id, `${name} stopped`, 'Something went wrong.');
   });
   engine.on('signed-out', () => account.lost());
@@ -383,11 +385,19 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => {
     quitting = true;
   });
-  app.on('will-quit', () => {
+  let ended = false;
+  app.on('will-quit', (event) => {
+    if (ended) return;
     account?.stop();
     speech?.cancel();
     following?.stop();
-    engine?.shutdown();
+    if (!engine) return;
+    // What agents left running in the background needs a moment to end.
+    event.preventDefault();
+    engine.shutdown().finally(() => {
+      ended = true;
+      app.quit();
+    });
   });
   app.on('window-all-closed', () => app.quit());
 

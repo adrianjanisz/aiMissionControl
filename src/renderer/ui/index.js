@@ -11,6 +11,7 @@ import { createSignIn } from './signin.js';
 import { createSounds } from './sounds.js';
 import { createTitlebar } from './titlebar.js';
 import { createZoomNote } from './zoom.js';
+import { awaitsHelpers } from './words.js';
 
 /** Resolves once the store knows the agent. The reply to create() can arrive before the event does. */
 function arrival(store, id) {
@@ -51,6 +52,7 @@ function createAnnouncer(store) {
     for (const agent of change.id === null ? store.agents.values() : [store.agents.get(change.id)]) {
       const before = known.get(agent.id);
       known.set(agent.id, agent.status);
+      if (agent.status === 'done' && awaitsHelpers(agent)) continue; // it is not over yet
       if (before && before !== agent.status && words[agent.status]) say(`${agent.name} ${words[agent.status]}`);
     }
   });
