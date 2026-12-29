@@ -1,0 +1,79 @@
+/* A page with little room: a small window, or large text. zoom.js in src/main leaves it at least 600 by 400 pixels. */
+
+.eh-ui .zoom-note {
+  position: absolute;
+  top: calc(var(--titlebar) + 14px);
+  left: calc((100vw - var(--inset)) / 2);
+  z-index: 8;
+  max-width: calc(100vw - var(--inset) - 24px);
+  padding: 7px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--hull-raised);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.5);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 0.2s, visibility 0s 0.2s;
+}
+
+.eh-ui .zoom-note.shown {
+  visibility: visible;
+  opacity: 1;
+  transition: opacity 0.08s, visibility 0s;
+}
+
+/* The title bar says less, one thing after the other. All of it is still there for a screen reader. */
+@media (max-width: 860px) {
+  .eh-ui .bar-name {
+    gap: 0;
+    font-size: 0;
+  }
+}
+
+@media (max-width: 740px) {
+  .eh-ui .bar-counts {
+    margin-left: 8px;
+  }
+
+  .eh-ui .bar-counts .count {
+    gap: 4px;
+    padding: 0 7px;
+  }
+
+  /* "2 need you" breaks into lines, and only the first one shows. */
+  .eh-ui .bar-counts .count span {
+    height: 1lh;
+    max-width: 2ch;
+    overflow: hidden;
+    white-space: normal;
+  }
+
+  .eh-ui .music-volume {
+    width: 78px;
+  }
+}
+
+/* The panel scrolls as a whole when a request or the dictation strip leaves no room for the message box. */
+@media (max-height: 520px) {
+  .eh-ui .panel {
+    overflow: hidden auto;
+  }
+
+  .eh-ui .panel-edge {
+    left: 0;
+    width: 7px;
+  }
+
+  .eh-ui .panel-edge::after {
+    left: 0;
+  }
+
+  .eh-ui .talk {
+    flex: 1 0 100px;
+  }
+}

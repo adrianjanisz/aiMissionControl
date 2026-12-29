@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { placeWindow, WindowState } from '../src/main/window-state.js';
+import { followZoom, mostZoom, STEPS, stepZoom, zoomKey } from '../src/main/zoom.js';
 
 const temp = () => mkdtempSync(path.join(tmpdir(), 'eh-test-'));
 
@@ -95,4 +96,76 @@ test('dragging the window writes its place down once, when it has come to rest',
   assert.equal(existsSync(file), false);
   t.mock.timers.tick(500);
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).bounds.x, 49);
+});
+
+// ---- Its zoom ----
+
+test('the zoom keys work on the number pad and on other keyboards', () => {
+  const press = (key, code = '', more = {}) => zoomKey({ type: 'keyDown', key, code, control: true, alt: false, meta: false, ...more });
+  for (const [key, code] of [['=', 'Equal'], ['+', 'Equal'], ['+', 'NumpadAdd'], ['+', 'BracketRight'], ['+', 'Digit1']]) assert.equal(press(key, code), 'in');
+  for (const [key, code] of [['-', 'Minus'], ['_', 'Minus'], ['-', 'NumpadSubtract'], ['-', 'Slash'], ['-', 'Digit6']]) assert.equal(press(key, code), 'out');
+  for (const [key, code] of [['0', 'Digit0'], ['0', 'Numpad0'], ['à', 'Digit0']]) assert.equal(press(key, code), 'reset');
+  assert.equal(press('Insert', 'Numpad0'), null); // Ctrl+Insert copies
+  assert.equal(press('+', 'Equal', { control: false }), null);
+  assert.equal(press('+', 'BracketRight', { alt: true }), null); // AltGr
+  assert.equal(press('+', 'Equal', { type: 'keyUp' }), null);
+  assert.equal(press('n', 'KeyN'), null);
+});
+
+test('zoom goes up and down in steps and stops at the ends', () => {
+  let at = 1;
+  const seen = [];
+  for (let n = 0; n < 8; n++) seen.push((at = stepZoom(at, 'in')));
+  assert.deepEqual(seen, [1.1, 1.25, 1.5, 1.75, 2, 2, 2, 2]);
+  for (let n = 0; n < 12; n++) at = stepZoom(at, 'out');
+  assert.equal(at, 0.8);
+  assert.equal(stepZoom(1.75, 'reset'), 1);
+  assert.equal(stepZoom(1.7499999999999998, 'in'), 2); // the browser gives back almost the same number
+});
+
+test('a small window gets only as much zoom as it has room for', () => {
+  assert.equal(mostZoom({ width: 900, height: 600 }), 1.5);
+  assert.equal(mostZoom({ width: 1500, height: 920 }), 2);
+  assert.equal(mostZoom({ width: 1000, height: 600 }), 1.5);
+  assert.equal(mostZoom({ width: 100, height: 100 }), STEPS[0]);
+});
+
+test('zoom is kept, gives way to a small window and comes back in a large one', () => {
+  const win = new FakeWindow();
+  win.webContents = new EventEmitter();
+  const said = [];
+  let size = [1500, 920];
+  let factor = 0;
+  let bar = 0;
+  win.getContentSize = () => size;
+  win.webContents.setZoomFactor = (value) => (factor = value);
+  win.setTitleBarOverlay = ({ height }) => (bar = height);
+  const state = new WindowState(path.join(temp(), 'window.json'));
+  assert.equal(state.zoom, 1);
+  state.keep({ zoom: 1.75 });
+  followZoom(win, { state, overlay: { height: 40 }, tell: (event) => said.push(event) });
+  win.webContents.emit('dom-ready');
+  assert.equal(factor, 1.75);
+  assert.equal(bar, 70);
+
+  size = [900, 600];
+  win.emit('resize');
+  assert.equal(factor, 1.5);
+  assert.equal(said.length, 0); // nobody asked
+  const press = (key) => win.webContents.emit('before-input-event', { preventDefault() {} }, { type: 'keyDown', key, code: '', control: true });
+  press('+');
+  assert.equal(state.zoom, 1.75);
+  assert.deepEqual(said.at(-1), { type: 'zoom', percent: 150, full: true });
+  size = [1500, 920];
+  win.emit('resize');
+  assert.equal(factor, 1.75);
+
+  size = [900, 600];
+  win.emit('resize');
+  press('-'); // from what is on screen
+  assert.equal(state.zoom, 1.25);
+  assert.deepEqual(said.at(-1), { type: 'zoom', percent: 125, full: false });
+  press('0');
+  assert.equal(factor, 1);
+  assert.equal(bar, 40);
 });

@@ -39,7 +39,7 @@ export function placeWindow(saved, screens) {
 
 export class WindowState {
   #file;
-  #saved = {}; // { bounds, maximised }
+  #saved = {}; // { bounds, maximised, zoom }
 
   constructor(file) {
     this.#file = file;
@@ -58,6 +58,12 @@ export class WindowState {
 
   get maximised() {
     return this.#saved.maximised === true;
+  }
+
+  /** How large everything is. 1 is the usual size. */
+  get zoom() {
+    const { zoom } = this.#saved;
+    return zoom > 0 ? zoom : 1;
   }
 
   keep(changes) {

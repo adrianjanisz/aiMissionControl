@@ -9,6 +9,7 @@ import { createMusic } from './music.js';
 import { createPanel } from './panel.js';
 import { createSignIn } from './signin.js';
 import { createTitlebar } from './titlebar.js';
+import { createZoomNote } from './zoom.js';
 
 /** Resolves once the store knows the agent. The reply to create() can arrive before the event does. */
 function arrival(store, id) {
@@ -133,7 +134,7 @@ export function createUI({ root, store, bridge }) {
   const empty = h('p', { class: 'empty', hidden: true }, 'No agents yet. Choose New agent to start one.');
 
   root.classList.add('eh-ui');
-  root.append(titlebar.el, music.el, empty, signIn.el, panel.el, form.el, createLinkTip(root), createAnnouncer(store));
+  root.append(titlebar.el, music.el, empty, signIn.el, panel.el, form.el, createLinkTip(root), createZoomNote({ bridge }), createAnnouncer(store));
 
   let loaded = false;
   store.subscribe((change) => {

@@ -19,6 +19,7 @@ import { askQuietly } from './quiet.js';
 import { Saves } from './saves.js';
 import { Speech } from './speech.js';
 import { placeWindow, SMALLEST, WindowState } from './window-state.js';
+import { followZoom } from './zoom.js';
 
 export const APP_ID = 'AIMissionControl.AgentMap';
 
@@ -279,6 +280,8 @@ function callOver(id, title, content) {
 
 // ---- Window ----
 
+const TITLE_BAR = { color: 'rgba(0, 0, 0, 0)', symbolColor: '#a9b3c4', height: 40 };
+
 function createWindow() {
   const state = new WindowState(path.join(app.getPath('userData'), 'window.json'));
   const main = screen.getPrimaryDisplay();
@@ -292,7 +295,7 @@ function createWindow() {
     backgroundColor: '#04060a',
     icon: path.join(ROOT, 'assets', 'icon.ico'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: 'rgba(0, 0, 0, 0)', symbolColor: '#a9b3c4', height: 40 },
+    titleBarOverlay: TITLE_BAR,
     webPreferences: {
       preload: path.join(ROOT, 'src', 'preload.cjs'),
       contextIsolation: true,
@@ -307,6 +310,7 @@ function createWindow() {
     win.show();
   });
   state.follow(win);
+  followZoom(win, { state, overlay: TITLE_BAR, tell });
   win.on('focus', () => {
     win.flashFrame(false);
     following?.look();

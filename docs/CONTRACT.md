@@ -12,6 +12,7 @@ src/main/       Node side: window, agent engine, saving to disk
   limits.js     How much of the Claude plan is used, and when to ask for it
   pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
   window-state.js  Where the window was and how big, kept in window.json in the data folder
+  zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
@@ -163,7 +164,8 @@ useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
-  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'limits', limits } | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+limits(): Promise<Limit[]>           // empty when not known, so also when signed out. New ones arrive as { type: 'limits', limits }
+  // { type: 'zoom', percent, full }  the user changed the zoom. full: they want more, but the window has no room for it
 
 interface Draft { text: string; pictures: Picture[] }
 
@@ -276,5 +278,7 @@ createUI({ root, store, bridge }) => {
 `app.js` wires them: the scene and the panel only ever talk through the store.
 
 ## Look
+
+The page is never smaller than 600 by 400 CSS pixels: the smallest window at 150%. `ui/tight.css` keeps everything within reach there.
 
 Tokens live in `theme.css`. Status colours are the same in the scene and the panel, and status is never shown by colour alone.
