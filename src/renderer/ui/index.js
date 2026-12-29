@@ -8,6 +8,7 @@ import { createModels } from './model.js';
 import { createMusic } from './music.js';
 import { createPanel } from './panel.js';
 import { createSignIn } from './signin.js';
+import { createSounds } from './sounds.js';
 import { createTitlebar } from './titlebar.js';
 import { createZoomNote } from './zoom.js';
 
@@ -131,6 +132,8 @@ export function createUI({ root, store, bridge }) {
   const limits = createLimits({ bridge });
   const titlebar = createTitlebar({ store, hidden: hidden.el, limits: limits.el, onCreate: () => form.open() });
   const music = createMusic({ bridge });
+  const sounds = createSounds({ store, onSound: (seconds) => music.player.makeRoom(seconds) });
+  music.el.append(sounds.el);
   const empty = h('p', { class: 'empty', hidden: true }, 'No agents yet. Choose New agent to start one.');
 
   root.classList.add('eh-ui');

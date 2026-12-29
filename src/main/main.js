@@ -336,9 +336,9 @@ function createWindow() {
     following?.look();
     limits?.look();
   });
-  // Closed to the tray, it works on in silence. Minimised, the music goes on.
-  win.on('hide', () => win.webContents.setAudioMuted(true));
-  win.on('show', () => win.webContents.setAudioMuted(false));
+  // Closed to the tray, only the music stops. The page still has to say when an agent finishes.
+  win.on('hide', () => tell({ type: 'away', away: true }));
+  win.on('show', () => tell({ type: 'away', away: false }));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   // Links and the map deal with the right button themselves, so this is not called for them.

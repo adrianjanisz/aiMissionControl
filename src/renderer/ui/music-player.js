@@ -11,11 +11,15 @@ const HUSH = 0.08;
 const RETURN = 0.7;
 const SWAP = 0.3;
 
+// How far it steps back while an agent makes a sound.
+const DIP = { volume: 0.4, down: 0.06, up: 0.5 };
+
 /** onProblem(address) is called when a song cannot be played. */
 export function createPlayer({ onProblem }) {
   const context = new AudioContext({ latencyHint: 'playback' });
   const out = new GainNode(context, { gain: 0 });
-  out.connect(context.destination);
+  const dip = new GainNode(context);
+  out.connect(dip).connect(context.destination);
 
   let wanted = THEME;
   let volume = 0; // 0 to 1, as on the slider
@@ -104,7 +108,15 @@ export function createPlayer({ onProblem }) {
       update(heard ? FOLLOW : FIRST);
       heard ||= volume > 0;
     },
-    /** Silent for as long as someone is dictating. */
+    /** A little quieter for this many seconds. */
+    makeRoom(seconds) {
+      if (context.state !== 'running') return;
+      const now = context.currentTime;
+      dip.gain.cancelScheduledValues(now);
+      dip.gain.setTargetAtTime(DIP.volume, now, DIP.down);
+      dip.gain.setTargetAtTime(1, now + seconds, DIP.up);
+    },
+    /** Silent for as long as someone is dictating, or the window is closed to the tray. */
     setHushed(next) {
       if (next === hushed) return;
       hushed = next;

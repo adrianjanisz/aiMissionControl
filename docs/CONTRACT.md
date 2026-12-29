@@ -167,7 +167,8 @@ useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
-limits(): Promise<Limit[]>           // empty when not known, so also when signed out. New ones arrive as { type: 'limits', limits }
+  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'limits', limits } | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+  // { type: 'away', away }  the window was closed to the tray, or came back. The music stops, the sounds of the agents do not
   // { type: 'zoom', percent, full }  the user changed the zoom. full: they want more, but the window has no room for it
 
 interface Draft { text: string; pictures: Picture[] }
@@ -185,6 +186,7 @@ interface Music {
   own: boolean;            // it plays instead of the app's music
 }
 // The page plays /music/theme.ogg or /music/song. Volume and mute stay in the page.
+// The sounds of the agents are worked out in the page (ui/sounds*.js) and are independent of both.
 
 type Auth = { state: 'checking' | 'in' | 'out' | 'signing-in'; message: string } // message: a problem to show, or ''
 ```

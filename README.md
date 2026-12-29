@@ -63,13 +63,15 @@ Press the microphone (or Ctrl+D in a message box), speak, and press it again. Es
 
 The first time it downloads a speech model once, about 410 MB (`whisper-small.en` from Hugging Face). After that it runs on your PC and your voice stays there. English only.
 
-## Music
+## Music and sounds
 
-It loops in the background. Mute it or turn it down in the bottom left. It goes quiet while you dictate.
+It loops in the background. Mute it or turn it down in the bottom left. It goes quiet while you dictate, and while the window is closed to the tray.
 
 The note button switches to a song from your PC (MP3, M4A, AAC, FLAC, WAV, OGG or Opus). The song stays where it is on disk.
 
 The built-in piece, “Event Horizon”, is written in code: change `tools/music-score.js` and run `npx electron tools/music.mjs`.
+
+A soft sound tells you when an agent has finished, a clearer one when it needs you, and a low one when it stopped with an error. You also hear them while the window is minimised or in the tray. The bell next to the music turns them off and on. They have their own volume, which the music does not change. Their notes are in `src/renderer/ui/sounds-score.js`.
 
 There is no build step. Change a file, press F5 for the page (or reopen the app for `src/main`), and see it. F12 opens developer tools.
 

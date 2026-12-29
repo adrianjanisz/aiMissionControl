@@ -1,0 +1,17 @@
+/* The bell next to the music control. */
+
+.eh-ui .sounds {
+  position: relative;
+  margin-left: 5px;
+}
+
+.eh-ui .sounds::before {
+  position: absolute;
+  inset: 5px auto 5px -5px;
+  border-left: 1px solid var(--line);
+  content: '';
+}
+
+.eh-ui .sounds[aria-pressed='false'] {
+  color: var(--text-faint);
+}

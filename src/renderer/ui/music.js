@@ -22,7 +22,18 @@ export function createMusic({ bridge }) {
   let picks = 0; // a new address for every file, so an old one is never replayed
 
   const player = createPlayer({ onProblem });
-  onMicrophone((open) => player.setHushed(open));
+  let dictating = false;
+  let away = false; // closed to the tray. Minimised, the music goes on
+  const hush = () => player.setHushed(dictating || away);
+  onMicrophone((open) => {
+    dictating = open;
+    hush();
+  });
+  bridge.onEvent((event) => {
+    if (event.type !== 'away') return;
+    away = event.away;
+    hush();
+  });
 
   const mute = button({ class: 'icon-btn', onclick: toggle });
   const slider = h('input', { class: 'music-volume', type: 'range', min: 0, max: 100, step: 1, 'aria-label': 'Music volume' });
@@ -36,7 +47,7 @@ export function createMusic({ bridge }) {
   const choose = button({ class: 'model-item', role: 'menuitem', tabindex: -1, onclick: pick }, 'Choose a song from your PC…');
   const problem = h('p', { class: 'problem', role: 'alert', hidden: true });
   const menu = h('div', { class: 'music-menu', role: 'menu', 'aria-label': 'Music', hidden: true }, theme, own, choose, problem);
-  const el = h('div', { class: 'music', role: 'group', 'aria-label': 'Music' }, mute, slider, opener, menu);
+  const el = h('div', { class: 'music', role: 'group', 'aria-label': 'Music and sounds' }, mute, slider, opener, menu);
 
   // --- Volume ---
   function drawVolume() {
