@@ -158,6 +158,7 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - `claude-app.js` reads the Claude app's own list. It is not an official interface: it is never written to, and when it
   cannot be read the map shows every chat. From it come the titles, the dates, what was archived, and `priorCliSessionIds`:
   going back to an earlier message there starts a new file, and the old one is only a leftover copy.
+- Side chats (`spawnedFrom.btw`) are left out, as in the app's own list, until they are moved out there (`lineageDetached`).
 - A chat leaves the map when it is archived there, or was `listed` there and no longer is. Never seen there (made in a
   terminal, say) means it stays.
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what

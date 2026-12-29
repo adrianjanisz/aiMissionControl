@@ -33,7 +33,7 @@ export class ClaudeChats {
 
   /**
    * Every chat there is. byPerson: not started by a program. listed: the Claude app shows it, or null when that is
-   * not known. before: ids of older copies of the same chat, which are left out.
+   * not known. before: ids of older copies of the same chat, which are left out. So are side chats.
    */
   async list() {
     const [all, own, inApp] = await Promise.all([
@@ -43,8 +43,9 @@ export class ClaudeChats {
     ]);
     const byPerson = new Set(own.map((entry) => entry.sessionId));
     const replaced = new Set([...(inApp?.values() ?? [])].flatMap((chat) => chat.before).filter((id) => !inApp.has(id)));
+    const shown = all.filter(({ sessionId: id }) => !replaced.has(id) && !inApp?.get(id)?.side);
     const chats = await Promise.all(
-      all.filter((entry) => !replaced.has(entry.sessionId)).map(async (entry) => {
+      shown.map(async (entry) => {
         const there = inApp?.get(entry.sessionId);
         return {
           id: entry.sessionId,

@@ -34,6 +34,7 @@ Your Claude Code chats are on the map too, whether they started in the Claude ap
 - While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done.
 - A name you change here may not change in the Claude app.
 - Deleting one of these chats deletes its messages for both. The Claude app may still list it.
+- Side chats stay in the chat you opened them from, so they are not on the map.
 - Chats from the Chat tab of the Claude app live on claude.ai and are not included.
 
 ## Dictation

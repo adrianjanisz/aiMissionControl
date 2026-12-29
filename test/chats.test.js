@@ -96,13 +96,17 @@ test('a busy folder causes one look at a time, and never misses the last change'
   assert.equal(looks, 2);
 });
 
-test('the Claude app says which chats it lists, which are archived and which are older copies', async () => {
+/** A Claude app with an empty list. put() writes one of its files. */
+function claudeApp() {
   const data = mkdtempSync(path.join(tmpdir(), 'eh-app-'));
-  const place = path.join(data, 'Claude-Data', 'claude_x');
-  const folder = path.join(place, 'claude-code-sessions', 'account', 'org');
+  const folder = path.join(data, 'Claude-Data', 'claude_x', 'claude-code-sessions', 'account', 'org');
   mkdirSync(folder, { recursive: true });
   const put = (name, entry) => writeFileSync(path.join(folder, name), typeof entry === 'string' ? entry : JSON.stringify(entry));
-  const app = new ClaudeApp(() => appData({ LOCALAPPDATA: data, APPDATA: path.join(data, 'none') }));
+  return { data, put, app: new ClaudeApp(() => appData({ LOCALAPPDATA: data, APPDATA: path.join(data, 'none') })) };
+}
+
+test('the Claude app says which chats it lists, which are archived and which are older copies', async () => {
+  const { data, put, app } = claudeApp();
   assert.equal(await app.chats(), null); // nothing there: not known
   put('local_1.json', { cliSessionId: 'b', title: 'Slip app', priorCliSessionIds: ['a'] });
   put('local_2.json', { cliSessionId: 'c', title: 'Old', createdAt: 77, isArchived: true });
@@ -121,4 +125,18 @@ test('the Claude app says which chats it lists, which are archived and which are
   assert.equal(await app.chats(), null);
   put('local_1.json', { cliSessionId: 'b', title: 'Renamed', priorCliSessionIds: ['a'] });
   assert.equal((await brief())[0][1], 'Renamed');
+});
+
+test('a side chat is left out until it is moved out of the chat it was opened from', async () => {
+  const { data, put, app } = claudeApp();
+  const side = { cliSessionId: 'b', title: 'Side chat', spawnedFrom: { sessionId: 'local_1', sideSession: true, btw: true } };
+  put('local_1.json', { cliSessionId: 'a', title: 'Matchups' });
+  put('local_2.json', side);
+  put('local_3.json', { cliSessionId: 'c', title: 'Own task', spawnedFrom: { sessionId: 'local_1', sideSession: true } });
+  const all = ['a', 'b', 'c'].map((id) => ({ sessionId: id, cwd: 'C:\\one', createdAt: 1, lastModified: 2 }));
+  const chats = new ClaudeChats({ sdk: { listSessions: async () => all }, home: data, app });
+  const titles = async () => (await chats.list()).map((chat) => chat.title);
+  assert.deepEqual(await titles(), ['Matchups', 'Own task']);
+  put('local_2.json', { ...side, lineageDetached: true });
+  assert.deepEqual(await titles(), ['Matchups', 'Side chat', 'Own task']);
 });
