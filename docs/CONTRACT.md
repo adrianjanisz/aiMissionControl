@@ -11,6 +11,7 @@ src/main/       Node side: window, agent engine, saving to disk
   quiet.js      Asks Claude Code something without sending a message
   limits.js     How much of the Claude plan is used, and when to ask for it
   pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
+  context-menu.js  What a right-click offers in text fields, on selected text and on links
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
 src/preload.cjs The only door between the two sides (window.bridge)
@@ -153,6 +154,7 @@ openInClaude(id): Promise<void>      // shows the same chat in the Claude app. R
 openLink(url): Promise<void>         // http(s) only, opens in the default browser
 commands(id): Promise<Command[]>      // what "/" can do in this chat's folder. Rejects when Claude Code cannot say
 limits(): Promise<Limit[]>           // empty when not known, so also when signed out. New ones arrive as { type: 'limits', limits }
+linkMenu(url, { x, y, selected }): Promise<void> // the right-click menu of a link, at a point of the page. http(s) only
 auth(): Promise<Auth>
 signIn(): Promise<void>              // opens Claude's own login page in the browser. The app never sees a password
 speech(): Promise<Speech>            // the speech-to-text model for dictation. It runs on this PC

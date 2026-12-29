@@ -150,6 +150,14 @@ export function createUI({ root, store, bridge }) {
   }
   root.addEventListener('click', follow);
   root.addEventListener('keydown', (event) => event.key === 'Enter' && !event.repeat && follow(event));
+  // The window's own menu cannot see where these links go, so they ask for one.
+  root.addEventListener('contextmenu', (event) => {
+    const url = linkAddress(event.target.closest?.('.link') ?? root);
+    if (!url) return;
+    event.preventDefault();
+    const at = { x: event.clientX, y: event.clientY, selected: !getSelection().isCollapsed };
+    bridge.linkMenu(url.href, at)?.catch?.(() => {});
+  });
 
   // --- Keys ---
   function step(by) {

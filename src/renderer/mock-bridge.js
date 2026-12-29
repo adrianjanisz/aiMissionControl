@@ -340,6 +340,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       throw new Error('This is the demo, so there is no Claude app to open.');
     },
     openLink: async () => {},
+    linkMenu: async () => {},
     speech: async () => ({ ...speech }),
     async speechDownload() {
       if (speech.state === 'downloading' || speech.state === 'ready') return;

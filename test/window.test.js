@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { editMenu, linkMenu, webAddress } from '../src/main/context-menu.js';
 import { placeWindow, WindowState } from '../src/main/window-state.js';
 import { followZoom, mostZoom, STEPS, stepZoom, zoomKey } from '../src/main/zoom.js';
 
@@ -168,4 +169,59 @@ test('zoom is kept, gives way to a small window and comes back in a large one', 
   press('0');
   assert.equal(factor, 1);
   assert.equal(bar, 40);
+});
+
+// ---- Its right-click menu ----
+
+const labels = (items) => items.map((item) => (item.type === 'separator' ? '-' : item.enabled === false ? `(${item.label})` : item.label));
+const flags = { canUndo: true, canCut: true, canCopy: true, canPaste: true, canSelectAll: true };
+const field = { isEditable: true, editFlags: flags, selectionText: '', misspelledWord: '', dictionarySuggestions: [] };
+
+/** Stands in for the page and remembers what it was told to do. */
+function page() {
+  const did = [];
+  const does = (name) => (...args) => did.push([name, ...args]);
+  const contents = { session: { addWordToSpellCheckerDictionary: does('learn') } };
+  for (const name of ['undo', 'cut', 'copy', 'paste', 'selectAll', 'replaceMisspelling']) contents[name] = does(name);
+  return { did, contents };
+}
+
+test('a text field offers the usual things, and what cannot be done now is off', () => {
+  const { did, contents } = page();
+  const items = editMenu({ ...field, editFlags: { ...flags, canUndo: false, canCut: false, canCopy: false } }, contents);
+  assert.deepEqual(labels(items), ['(Undo)', '-', '(Cut)', '(Copy)', 'Paste', '-', 'Select all']);
+  for (const item of items) item.click?.();
+  assert.deepEqual(did.flat(), ['undo', 'cut', 'copy', 'paste', 'selectAll']);
+});
+
+test('a misspelled word comes with suggestions and can be learned', () => {
+  const { did, contents } = page();
+  const items = editMenu({ ...field, misspelledWord: 'R&Dd', dictionarySuggestions: ['R&D', 'Red', 'Rod', 'Rid', 'Rad', 'Rued', 'Reed'] }, contents);
+  assert.deepEqual(labels(items).slice(0, 8), ['R&&D', 'Red', 'Rod', 'Rid', 'Rad', '-', 'Add to dictionary', '-']);
+  items[0].click();
+  items[6].click();
+  assert.deepEqual(did, [['replaceMisspelling', 'R&D'], ['learn', 'R&Dd']]);
+  assert.deepEqual(labels(editMenu({ ...field, misspelledWord: 'xqzt' }, contents)).slice(0, 3), ['(No suggestions)', '-', 'Add to dictionary']);
+});
+
+test('selected text can be copied, and everywhere else there is no menu', () => {
+  const { contents } = page();
+  const params = { ...field, isEditable: false };
+  assert.deepEqual(labels(editMenu({ ...params, selectionText: 'some words' }, contents)), ['Copy']);
+  assert.deepEqual(editMenu({ ...params, selectionText: ' \n' }, contents), []);
+  assert.deepEqual(editMenu(params, contents), []);
+});
+
+test('a link can be opened and its address copied, web links only', () => {
+  const { contents, did } = page();
+  const act = { contents, copy: (address) => did.push(['copied', address]), open: (address) => did.push(['opened', address]) };
+  const items = linkMenu('https://example.com/a?b=1&c=2', { ...act, selected: false });
+  assert.deepEqual(labels(items), ['Open link', 'Copy link address']);
+  for (const item of items) item.click();
+  assert.deepEqual(did, [['opened', 'https://example.com/a?b=1&c=2'], ['copied', 'https://example.com/a?b=1&c=2']]);
+  assert.deepEqual(labels(linkMenu('http://example.com', { ...act, selected: true })), ['Open link', 'Copy link address', '-', 'Copy']);
+  for (const bad of ['javascript:alert(1)', 'file:///C:/a.txt', 'ms-settings:', 'not a link', '']) {
+    assert.throws(() => webAddress(bad), bad);
+    assert.throws(() => linkMenu(bad, act), bad);
+  }
 });

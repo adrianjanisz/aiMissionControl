@@ -1,11 +1,12 @@
 import { getSessionInfo, getSessionMessages, listSessions, query, renameSession } from '@anthropic-ai/claude-agent-sdk';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, session, shell, Tray } from 'electron';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { MOST } from '../renderer/picture-kinds.js';
 import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
+import { editMenu, linkMenu, webAddress } from './context-menu.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
@@ -134,10 +135,16 @@ const calls = {
     if (problem) throw new Error('That folder could not be opened.');
   },
   openInClaude: (id) => engine.openInClaude(text(id, 100)),
-  async openLink(link) {
-    const url = new URL(text(link, 4_000));
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only web links can be opened.');
-    await shell.openExternal(url.href);
+  openLink: (link) => shell.openExternal(webAddress(text(link, 4_000))),
+  linkMenu(link, at) {
+    const items = linkMenu(text(link, 4_000), {
+      selected: at?.selected === true,
+      contents: win.webContents,
+      copy: (address) => clipboard.writeText(address),
+      open: (address) => shell.openExternal(address),
+    });
+    const zoom = win.webContents.getZoomFactor();
+    popUp(items, { x: at?.x * zoom, y: at?.y * zoom });
   },
   limits: () => limits.current,
   auth: () => account.current,
@@ -282,6 +289,12 @@ function callOver(id, title, content) {
 
 const TITLE_BAR = { color: 'rgba(0, 0, 0, 0)', symbolColor: '#a9b3c4', height: 40 };
 
+/** Shows a menu at a point of the window. */
+function popUp(items, { x, y, menuSourceType }) {
+  if (!items.length || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(x), y: Math.round(y), sourceType: menuSourceType });
+}
+
 function createWindow() {
   const state = new WindowState(path.join(app.getPath('userData'), 'window.json'));
   const main = screen.getPrimaryDisplay();
@@ -321,6 +334,8 @@ function createWindow() {
   win.on('show', () => win.webContents.setAudioMuted(false));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  // Links and the map deal with the right button themselves, so this is not called for them.
+  win.webContents.on('context-menu', (_event, params) => popUp(editMenu(params, win.webContents), params));
 
   // Closing the window while agents are working keeps them going in the tray.
   win.on('close', (event) => {
@@ -372,6 +387,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
+    nativeTheme.themeSource = 'dark'; // for the menus Windows draws, whatever its own theme
     // The page may copy text (the Copy buttons) and listen to the microphone (dictation), and nothing else.
     const allowed = (contents, permission, kinds) =>
       contents === win?.webContents &&
