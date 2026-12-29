@@ -1,16 +1,22 @@
 // Keeps every frame on time by drawing with fewer pixels when the graphics card cannot keep up. On time means at the
 // display's own rate, which is measured, not assumed: it can be anything, and a window can move to another monitor.
 
-/** Best first. ratio caps the pixel ratio; rays is the ray pass's share of it. */
+/** Best first. pixels: the most the picture may have, in millions. rays: the ray pass's share of its width and height. */
 const LEVELS = [
-  { ratio: 2, rays: 1, steps: 150, stride: 0.1, samples: 4 },
-  { ratio: 2, rays: 0.8, steps: 130, stride: 0.115, samples: 4 },
-  { ratio: 1.5, rays: 0.66, steps: 110, stride: 0.13, samples: 4 },
-  { ratio: 1.25, rays: 0.55, steps: 90, stride: 0.15, samples: 2 },
-  { ratio: 1, rays: 0.5, steps: 76, stride: 0.17, samples: 2 },
-  { ratio: 1, rays: 0.36, steps: 64, stride: 0.2, samples: 0 },
-  { ratio: 0.75, rays: 0.36, steps: 56, stride: 0.22, samples: 0 },
+  { pixels: 8.4, rays: 1, steps: 150, stride: 0.1, samples: 4 },
+  { pixels: 8.4, rays: 0.8, steps: 130, stride: 0.115, samples: 4 },
+  { pixels: 4.7, rays: 0.66, steps: 110, stride: 0.13, samples: 4 },
+  { pixels: 3.3, rays: 0.55, steps: 90, stride: 0.15, samples: 2 },
+  { pixels: 2.1, rays: 0.5, steps: 76, stride: 0.17, samples: 2 },
+  { pixels: 2.1, rays: 0.36, steps: 64, stride: 0.2, samples: 0 },
+  { pixels: 1, rays: 0.36, steps: 56, stride: 0.22, samples: 0 },
 ];
+
+/** The size of the picture for an area of so many real pixels: all of them, or as many as the level allows. */
+export function fitPixels(width, height, pixels) {
+  const share = Math.min(1, Math.sqrt((pixels * 1e6) / Math.max(width * height, 1)));
+  return [width, height].map((side) => Math.max(1, Math.round(side * share)));
+}
 
 const LATE = 1.1;       // times the display's own interval. More than that, on average, is too slow
 const ON_TIME = 1.06;   // less than that is as smooth as this display gets

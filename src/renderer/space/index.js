@@ -16,7 +16,7 @@ import { createDust } from './effects.js';
 import { FULLSCREEN } from './glsl.js';
 import { Labels } from './labels.js';
 import { Post } from './post.js';
-import { Quality } from './quality.js';
+import { Quality, fitPixels } from './quality.js';
 import { System, folderKey } from './systems.js';
 import { Textures } from './textures.js';
 import { World, WorldKit } from './worlds.js';
@@ -110,11 +110,12 @@ export function createSpace({ container, onSelect, onCore }) {
   function resize() {
     width = Math.max(1, container.clientWidth);
     height = Math.max(1, container.clientHeight);
-    const { ratio, rays, samples } = quality.settings;
+    const { pixels, rays, samples } = quality.settings;
     density = window.devicePixelRatio;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, ratio));
-    renderer.setSize(width, height, false);
-    const w = canvas.width, h = canvas.height;
+    // Counted in the monitor's own pixels, which zooming the text does not change. The bounds have fractions then.
+    const bounds = container.getBoundingClientRect();
+    const [w, h] = fitPixels(bounds.width * density, bounds.height * density, pixels);
+    renderer.setSize(w, h, false);
     post.setSize(w, h, samples);
     hole.setSize(w * rays, h * rays);
     hole.material.uniforms.uStars.value = rays ** 1.5; // fewer pixels make each star larger, so dim it to match

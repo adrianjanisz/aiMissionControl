@@ -1,7 +1,7 @@
 // The picture gets simpler when the graphics card is too slow for the display, and only then.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Quality } from '../src/renderer/space/quality.js';
+import { Quality, fitPixels } from '../src/renderer/space/quality.js';
 
 const SHARE = [1, 0.88, 0.78, 0.68, 0.58, 0.47, 0.31]; // of the work, at each level
 
@@ -88,4 +88,12 @@ test('when fewer pixels do not help, the best picture comes back', () => {
   const quality = new Quality();
   play(quality, 9, { hz: 144, work: 0.6, other: 14 });
   assert.equal(quality.level, 0);
+});
+
+test('the picture has the real pixels of the window, however far the text is zoomed', () => {
+  assert.deepEqual(fitPixels(1920, 1080, 8.4), [1920, 1080]);
+  assert.deepEqual(fitPixels((1920 / 1.1) * 1.1, (1080 / 1.1) * 1.1, 8.4), [1920, 1080]);
+  assert.deepEqual(fitPixels(3840, 2160, 8.4), [3840, 2160]);
+  const [width, height] = fitPixels(3840, 2160, 2.1);
+  assert.ok(width * height < 2.11e6 && Math.abs(width / height - 16 / 9) < 0.01);
 });
