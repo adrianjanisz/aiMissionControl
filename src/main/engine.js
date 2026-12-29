@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
 import { answerOf, Commands, whyNot } from './commands.js';
+import { MODES as MODE_WORDS } from '../renderer/ui/words.js';
 import { isInside } from './deleting.js';
 import { clip, describeTool, requestDetail, resultText } from './describe.js';
 import { itemsFromRows, lastTime, rowsAfter } from './history.js';
@@ -336,8 +337,20 @@ export class Engine extends EventEmitter {
     const result = await agent.live?.query.setPermissionMode(mode).catch((error) => {
       throw /for this model/.test(error.message) ? new Error(NO_AUTO) : error;
     });
-    agent.mode = MODES.includes(result?.mode) ? result.mode : mode;
+    this.#putOn(agent, MODES.includes(result?.mode) ? result.mode : mode);
     this.#changed(agent);
+  }
+
+  /** Remembers what a chat was on before Plan, because that is what it goes on in afterwards. */
+  #putOn(agent, mode) {
+    if (mode === 'plan' && agent.mode !== 'plan') agent.modeBefore = agent.mode;
+    agent.mode = mode;
+  }
+
+  /** The mode to suggest once its plan is approved. */
+  #afterPlan(agent) {
+    const mode = agent.modeBefore || 'auto';
+    return mode === 'auto' && this.#listed(agent)?.auto === false ? 'default' : mode;
   }
 
   markSeen(id) {
@@ -574,7 +587,10 @@ export class Engine extends EventEmitter {
     let changed = false;
     for (const [setting, { seen, known }] of Object.entries(FOLLOWED)) {
       if (!known(chat[setting]) || chat[setting] === agent[seen]) continue;
-      if (agent.imported || agent[seen]) agent[setting] = chat[setting];
+      if (agent.imported || agent[seen]) {
+        if (setting === 'mode') this.#putOn(agent, chat.mode);
+        else agent[setting] = chat[setting];
+      }
       agent[seen] = chat[setting];
       changed = true;
     }
@@ -661,6 +677,7 @@ export class Engine extends EventEmitter {
       leftInClaude: false, // the Claude app still has the part from before /clear
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
+      modeBefore: '', // what it was on before Plan, or '' when it began there
       appMode: '', // what the Claude app last had it on
       appModel: '',
       appEffort: '',
@@ -690,6 +707,7 @@ export class Engine extends EventEmitter {
       unnamed: saved.unnamed === true,
       cwd: saved.cwd,
       mode: MODES.includes(saved.mode) ? saved.mode : 'default',
+      modeBefore: MODES.includes(saved.modeBefore) ? saved.modeBefore : '',
       made: saved.made === true,
       model: saved.model ?? '',
       effort: nearestEffort(saved.effort, EFFORTS),
@@ -731,6 +749,7 @@ export class Engine extends EventEmitter {
       cwd: agent.cwd,
       made: agent.made,
       mode: agent.mode,
+      modeBefore: agent.modeBefore,
       model: agent.model,
       effort: agent.effort,
       appMode: agent.appMode,
@@ -825,7 +844,7 @@ export class Engine extends EventEmitter {
 
   #start(agent) {
     const input = createInput();
-    const live = { input, query: null, closed: false, stopping: false, forceTimer: null, text: null, errors: '', warned: false };
+    const live = { input, query: null, closed: false, stopping: false, forceTimer: null, text: null, errors: '', warned: false, chosen: '' };
     live.query = this.#query({
       prompt: input,
       options: {
@@ -923,9 +942,15 @@ export class Engine extends EventEmitter {
         this.#changed(agent);
       };
       const deny = (message, interrupt = false) => settle({ behavior: 'deny', message, interrupt });
+      // A helper can make a plan too, but that one is not about the mode of the whole chat.
+      const isPlan = tool === 'ExitPlanMode' && !context.agentID;
+      let view;
+      if (tool === 'AskUserQuestion') view = questionView(id, input);
+      else if (isPlan) view = planView(id, input, this.#afterPlan(agent));
+      else view = permissionView(id, tool, input, context, agent.cwd);
 
       agent.pendings.set(id, {
-        view: tool === 'AskUserQuestion' ? questionView(id, input) : permissionView(id, tool, input, context, agent.cwd),
+        view,
         dismiss: (message) => deny(message, true),
         answer: (response) => {
           if (tool === 'AskUserQuestion') {
@@ -933,6 +958,7 @@ export class Engine extends EventEmitter {
             this.#note(agent, 'info', `You answered: ${Object.values(response.answers).join('; ')}`);
             return settle({ behavior: 'allow', updatedInput: { ...input, answers: response.answers } });
           }
+          if (isPlan) return this.#answerPlan(agent, live, input, response, settle);
           if (response.allow !== true) {
             const message = String(response.message ?? '').trim();
             this.#note(agent, 'info', message ? `You said no: ${message}` : 'You said no.');
@@ -952,6 +978,25 @@ export class Engine extends EventEmitter {
     });
   }
 
+  #answerPlan(agent, live, input, response, settle) {
+    // The card goes away now, and the plan is worth reading again.
+    if (input.plan) this.#put(agent, { id: randomUUID(), kind: 'assistant', text: String(input.plan), streaming: false, at: Date.now() });
+    if (response.allow !== true) {
+      const message = String(response.message ?? '').trim();
+      this.#note(agent, 'info', message ? `You asked for changes: ${message}` : 'You said no to this plan.');
+      const words = message
+        ? `The user wants this changed in the plan before you start: ${message}`
+        : 'The user does not want to start on this plan. Ask what should be different.';
+      return settle({ behavior: 'deny', message: words, interrupt: false });
+    }
+    // Without a mode of its own Claude Code goes on in Manual and asks about every file.
+    const mode = response.mode !== 'plan' && MODES.includes(response.mode) ? response.mode : this.#afterPlan(agent);
+    live.chosen = mode;
+    this.#putOn(agent, mode);
+    this.#note(agent, 'info', `You started the plan. Permissions are now on ${MODE_WORDS.find((entry) => entry.value === mode).label}.`);
+    settle({ behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode, destination: 'session' }] });
+  }
+
   #dismiss(agent, message) {
     for (const pending of [...agent.pendings.values()]) pending.dismiss(message);
   }
@@ -967,7 +1012,7 @@ export class Engine extends EventEmitter {
     }
     switch (message.type) {
       case 'system':
-        return this.#receiveSystem(agent, message);
+        return this.#receiveSystem(agent, live, message);
       case 'stream_event':
         if (!message.parent_tool_use_id) this.#receivePartial(agent, live, message.event);
         return;
@@ -986,10 +1031,16 @@ export class Engine extends EventEmitter {
     }
   }
 
-  #receiveSystem(agent, message) {
-    if (message.permissionMode && MODES.includes(message.permissionMode)) {
-      const refused = message.subtype === 'init' && agent.mode === 'auto' && message.permissionMode !== 'auto';
-      this.#set(agent, { mode: message.permissionMode });
+  #receiveSystem(agent, live, message) {
+    const { permissionMode: mode } = message;
+    if (MODES.includes(mode)) {
+      // Claude Code never complains about a mode it does not take. It just goes on in another one.
+      const refused = (message.subtype === 'init' || live.chosen === 'auto') && agent.mode === 'auto' && mode !== 'auto';
+      live.chosen = '';
+      if (mode !== agent.mode) {
+        this.#putOn(agent, mode);
+        this.#changed(agent);
+      }
       if (refused) this.#note(agent, 'info', `${NO_AUTO} It asks you first.`);
     }
     if (message.subtype === 'status' && message.status === 'compacting') this.#set(agent, { activity: 'Tidying its memory' });
@@ -1164,6 +1215,17 @@ function permissionView(id, tool, input, context, cwd) {
       detail: requestDetail(tool, input, cwd),
       canAlways: Boolean(context.suggestions?.length) && !context.suppressAlwaysAllowRule,
       careful: context.defaultToNo === true,
+    },
+  };
+}
+
+function planView(id, input, next) {
+  const plan = String(input.plan ?? '').trim();
+  return {
+    activity: 'Has a plan for you',
+    request: {
+      id, kind: 'permission', tool: 'ExitPlanMode', title: 'The plan is ready', description: '', detail: plan, canAlways: false, careful: false,
+      plan, next,
     },
   };
 }

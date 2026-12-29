@@ -1,5 +1,6 @@
 // What an agent is waiting for: a permission to give or questions to answer.
 import { button, explain, h, icon, setText } from './dom.js';
+import { createPlan } from './plan.js';
 
 // A click or key press this soon after a request appears was aimed at whatever was there before it.
 const SETTLE = 500;
@@ -154,7 +155,8 @@ export function createRequest({ pending, respond }) {
     }
   }
 
-  const parts = pending.kind === 'permission' ? permission(pending, answer) : questions(pending, answer);
+  const kind = pending.kind === 'question' ? questions : pending.next ? createPlan : permission;
+  const parts = kind(pending, answer);
   const waiting = h('span', { class: 'ask-waiting', hidden: true });
   const heading = h('h3', { class: 'ask-title', id: `ask-${pending.id}` }, icon('needs'), h('span', null, parts.title), waiting);
   // One switch turns every control in it off while an answer is on its way.
@@ -167,6 +169,7 @@ export function createRequest({ pending, respond }) {
   );
   const el = h('form', { class: 'ask', tabindex: -1, 'aria-labelledby': heading.id }, heading, controls);
   if (pending.careful) el.classList.add('careful');
+  if (parts.look) el.classList.add(parts.look);
 
   el.addEventListener('submit', (event) => {
     event.preventDefault();

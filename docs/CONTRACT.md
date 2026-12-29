@@ -45,7 +45,7 @@ interface Agent {
   elsewhere: '' | 'busy' | 'waiting'; // the Claude app has it in use, so nothing can be sent or stopped from here.
                            // status is then 'working' or 'needs', with pending null
   canOpen: boolean;        // there is a saved chat, so openInClaude can work
-  mode: 'default' | 'acceptEdits' | 'auto' | 'plan'; // auto: Claude Code judges each step itself and only asks when unsure
+  mode: Mode;
   model: string;           // a Model.value. '' means the account default
   effort: Effort;          // always a level, also while the model has none to choose from
   createdAt: number;       // ms
@@ -56,6 +56,8 @@ interface Agent {
   turns: number;
 }
 
+type Mode = 'default' | 'acceptEdits' | 'auto' | 'plan'; // auto: Claude Code judges each step itself and only asks when unsure
+
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 interface Model {
@@ -64,6 +66,7 @@ interface Model {
   name: string;            // "Default (Opus 5.6)", "Sonnet 5.6"
   description: string;     // "Most efficient for simpler tasks"
   efforts: Effort[];       // levels it accepts. Empty: no effort control
+  auto: boolean;           // it can run in auto
   older: boolean;          // keep these behind the current ones
 }
 
@@ -94,7 +97,9 @@ type Pending =
   | { id: string; kind: 'permission'; tool: string; title: string; description: string;
       detail: string;       // the command, path or diff being approved. Plain text
       canAlways: boolean;   // may offer "Allow for this chat"
-      careful: boolean }    // never focus Allow by default
+      careful: boolean;     // never focus Allow by default
+      plan?: string;        // only for a plan to approve: the plan itself, markdown
+      next?: Mode }         // and the mode to suggest for carrying it out: what the chat was on before Plan, or auto
   | { id: string; kind: 'question';
       questions: { question: string; header: string; multiSelect: boolean;
                    options: { label: string; description: string }[] }[] };
@@ -134,6 +139,7 @@ saveDraft(id, { text, pictures: string[] }): Promise<void> // send() clears it b
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
+  // a plan:     { allow: true, mode?: Mode } goes on in that mode, or in `next`. With allow: false it stays in plan
   // question:   { answers: Record<questionText, string> }   multi-select answers joined with ', '
 rename(id, name): Promise<void>
 setMode(id, mode): Promise<void>     // from the next step on. Rejects when the model has no auto

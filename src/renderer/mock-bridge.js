@@ -58,6 +58,21 @@ const REPLY = [
   'The one gap left is a source for the population figure.',
 ];
 
+const PLAN = [
+  '# Three new skins for the karambit',
+  '**Goal:** every skin works in the shop and in the inventory, without changing the knife itself.',
+  '## What changes',
+  '1. Add `Frostbite`, `Ember` and `Night market` to `src/skins.luau`, with a price and a rarity each',
+  '2. Make a small preview for each one, in the same style as the four that are there',
+  '3. Show them in the shop, newest first',
+  '## What stays',
+  '- The knife’s model and animations\n- Prices of skins people already own',
+  '| Skin | Rarity | Price |\n|---|---|---:|\n| Frostbite | Rare | 450 |\n| Ember | Epic | 900 |\n| Night market | Legendary | 1,800 |',
+  '## How I check it',
+  'Run the tests, then buy each skin once with a test account:\n\n```sh\nrojo build && lune run test\n```',
+  'One thing I am not sure about: the shop only has room for six skins at a time. I would add a second page instead of making them smaller.',
+].join('\n\n');
+
 export function createMockBridge({ count = 9, live = true, signedIn = true, speechState = 'missing' } = {}) {
   const listeners = new Set();
   const agents = new Map();
@@ -134,6 +149,19 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     careful: false,
   });
 
+  const plan = () => ({
+    id: uid('p'),
+    kind: 'permission',
+    tool: 'ExitPlanMode',
+    title: 'The plan is ready',
+    description: '',
+    detail: PLAN,
+    canAlways: false,
+    careful: false,
+    plan: PLAN,
+    next: 'auto',
+  });
+
   const question = () => ({
     id: uid('p'),
     kind: 'question',
@@ -156,7 +184,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [{ id: 'h1', name: 'Check links', status: 'working' }, { id: 'h2', name: 'Find photos', status: 'working' }] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
     ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'In the Claude app', elsewhere: 'busy' }],
-    ['Karambit skins', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game' }],
+    ['Karambit skins', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', mode: 'plan', activity: 'Has a plan for you', pending: plan(), pendingCount: 1 }],
     ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
     ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Finished' }],
     ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms' }],
@@ -227,7 +255,8 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     }
     if (ask && alive()) {
       runs.delete(id);
-      patch(id, { status: 'needs', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 });
+      const pending = agents.get(id).mode === 'plan' ? plan() : permission();
+      patch(id, { status: 'needs', activity: pending.plan ? 'Has a plan for you' : 'Wants to run a command', pending, pendingCount: 1 });
       return;
     }
     if (!alive()) return;
@@ -286,7 +315,16 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       patch(id, { status: 'idle', activity: '', helpers: [], pending: null, pendingCount: 0 });
     },
     async respond(id, pendingId, response) {
-      if (agents.get(id)?.pending?.id !== pendingId) return;
+      const { pending } = agents.get(id) ?? {};
+      if (pending?.id !== pendingId) return;
+      if (pending.plan) {
+        put(id, { id: uid('i'), kind: 'assistant', text: pending.plan, streaming: false, at: Date.now() });
+        const told = response.allow ? 'You started the plan.' : response.message ? `You asked for changes: ${response.message}` : 'You said no to this plan.';
+        put(id, { id: uid('i'), kind: 'notice', tone: 'info', text: told, at: Date.now() });
+        patch(id, { pending: null, pendingCount: 0, ...(response.allow && { mode: response.mode }) });
+        turn(id, { ask: !response.allow });
+        return;
+      }
       const text = response.answers ? Object.values(response.answers).join(', ') : response.allow ? 'Allowed' : 'Denied';
       put(id, { id: uid('i'), kind: 'notice', tone: 'info', text, at: Date.now() });
       patch(id, { pending: null, pendingCount: 0 });

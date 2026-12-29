@@ -30,6 +30,7 @@ export function toModels(rows) {
     name: row.displayName,
     description: row.description ?? '',
     efforts: row.supportsEffort ? (row.supportedEffortLevels ?? []) : [],
+    auto: row.supportsAutoMode === true,
     older: row.overflow === true,
   });
   const usual = rows.find((row) => row.value === 'default');

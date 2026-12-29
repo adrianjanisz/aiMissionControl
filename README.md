@@ -19,6 +19,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/AI Mission Control`.
 - **New agent** only asks for settings, then opens an empty chat. Leave the name blank and your first message names the agent and its new folder.
 - Permissions are the same as in the Claude app. **Auto** runs what it judges lower-risk and rarely asks, **Manual** asks before edits and most commands, **Accept edits** changes files without asking, and **Plan** makes a plan first. Some older models do not have Auto.
+- When a plan is ready you read it, then start it or say what should change. It goes on with the permissions the chat had before Plan, or with **Auto** if it began there. You can pick others right there.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
 - Closing the window while agents are working keeps them running in the tray.
 - While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.

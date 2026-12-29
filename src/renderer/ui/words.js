@@ -81,6 +81,7 @@ const TOOL_KINDS = [
   { match: /^(Glob|Grep|LS)$/, say: (n) => plural(n, 'searched the files', 'searched the files # times') },
   { match: /^Web(Search|Fetch)$/, say: (n) => plural(n, 'looked on the web', 'looked on the web # times') },
   { match: /^(Task|Agent)$/, say: (n) => plural(n, 'started a helper', 'started # helpers') },
+  { match: /^ExitPlanMode$/, say: (n) => plural(n, 'made a plan', 'made # plans') },
   { match: /^(TodoWrite|TaskCreate|TaskUpdate)$/, say: () => 'updated its to-do list' },
   { match: /./, say: (n) => plural(n, 'used another tool', 'used # other tools') },
 ];

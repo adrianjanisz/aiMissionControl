@@ -1,0 +1,30 @@
+/* A plan to approve. It is there to be read, so it gets more room than other requests, also in a small window. */
+
+.eh-ui .asks:has(> .ask.plan) {
+  max-height: max(min(360px, 100% - 236px), min(64%, 100% - 304px));
+}
+
+.eh-ui .ask.plan .ask-body {
+  margin-top: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.eh-ui .plan-text {
+  user-select: text;
+}
+
+.eh-ui .plan-about {
+  overflow: hidden;
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.eh-ui .ask.plan .btn.primary {
+  padding: 0 20px;
+}
+
+.eh-ui .ask.plan .select {
+  height: 32px;
+}
