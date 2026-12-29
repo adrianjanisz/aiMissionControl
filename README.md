@@ -15,6 +15,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 
 ## How it works
 
+- Chats that work in the same folder share a place in space: the oldest in the middle, the others circling it.
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/AI Mission Control`.
 - **New agent** only asks for settings, then opens an empty chat. Leave the name blank and your first message names the agent and its new folder.
 - Agents ask before they change files or run commands, unless you switch that agent to "Edit files freely".
@@ -28,6 +29,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 
 Your Claude Code chats are on the map too, whether they started in the Claude app, a terminal or VS Code. They are the same chats, not copies: go on in either place and the other one has it.
 
+- The map catches up every time you open it: chats you used or made elsewhere are there, and ones you archived or deleted in the Claude app are gone. Only chats you hid yourself stay hidden.
 - **Open in Claude** shows a chat from here in the Claude app. Chats made here only appear there once you do.
 - While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done.
 - A name you change here may not change in the Claude app.

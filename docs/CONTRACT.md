@@ -5,6 +5,7 @@ AI Mission Control is an Electron app with no build step. Edit a file, reopen th
 ```
 src/main/       Node side: window, agent engine, saving to disk
   chats.js      Claude Code's own chats on this PC: list, read, rename, which are open, hand over to the Claude app
+  claude-app.js What the Claude app says about its chats: titles, archived, older copies
   history.js    Turns one of those into Items
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
@@ -126,7 +127,7 @@ useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
-  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
@@ -154,6 +155,11 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
   `claude agents --json` whether the chat is busy, and adds what was said elsewhere since `syncedAt`.
 - If something was said elsewhere, the process open here is closed: it has not heard it, and going on would drop it.
   The Claude app does the same on its side when a chat changed while it was quiet there.
+- `claude-app.js` reads the Claude app's own list. It is not an official interface: it is never written to, and when it
+  cannot be read the map shows every chat. From it come the titles, the dates, what was archived, and `priorCliSessionIds`:
+  going back to an earlier message there starts a new file, and the old one is only a leftover copy.
+- A chat leaves the map when it is archived there, or was `listed` there and no longer is. Never seen there (made in a
+  terminal, say) means it stays.
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.
@@ -174,7 +180,7 @@ store.subscribe(fn)     // fn({ type: 'agent' | 'removed' | 'item' | 'delta' | '
 ## Modules
 
 ```js
-// space/index.js
+// space/index.js. Agents with the same cwd form one system (systems.js); layout.js numbers the places and the seats around them
 createSpace({ container, onSelect(id | null), onCore() }) => {
   sync(agents: Agent[]),        // full list, cheap to call often
   focus(id | null),             // fly to an agent, or back to the whole map
