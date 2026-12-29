@@ -162,9 +162,11 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - Side chats (`spawnedFrom.btw`) are left out, as in the app's own list, until they are moved out there (`lineageDetached`).
 - A chat leaves the map when it is archived there, or was `listed` there and no longer is. Never seen there (made in a
   terminal, say) means it stays.
-- `model` and `effort` follow the Claude app whenever they change there (`appModel` and `appEffort` are the last ones seen),
-  so whichever app it was changed in last counts. The app is not told about a change made here. Without anything from
-  there it is the account's default model on medium.
+- `mode`, `model` and `effort` follow the Claude app whenever they change there (`appMode`, `appModel` and `appEffort` are
+  the last ones seen), so whichever app it was changed in last counts. The app is not told about a change made here.
+  Without anything from there it is manual, the account's default model and medium.
+- The names of the modes are the Claude app's. Its "Bypass permissions", which has to be turned on in its settings, is not
+  offered here, and a chat that is on it there stays as it was here.
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.

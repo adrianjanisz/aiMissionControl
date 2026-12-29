@@ -55,7 +55,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     onStop: (id) => bridge.interrupt(id),
   });
   // What the next reply runs with, next to where it is asked for.
-  const mode = h('select', { class: 'select quiet', 'aria-label': 'Permissions' }, MODES.map((entry) => h('option', { value: entry.value }, entry.label)));
+  const mode = h('select', { class: 'select quiet', 'aria-label': 'Permissions' }, MODES.map((entry) => h('option', { value: entry.value, title: entry.about }, entry.label)));
   const picker = createModelPicker({
     models,
     look: 'quiet',
@@ -283,6 +283,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     claude.setAttribute('aria-busy', String(opening.has(it.id)));
     setText(claudeWord, opening.has(it.id) ? 'Opening…' : 'Open in Claude');
     if (mode.value !== it.mode) mode.value = it.mode;
+    mode.title = MODES.find((entry) => entry.value === it.mode)?.about ?? '';
     picker.set({ model: it.model ?? '', effort: it.effort, busy: isRunning(it) });
     deletion?.setBusy(isRunning(it));
     composer.setStatus(it.status, it.elsewhere);

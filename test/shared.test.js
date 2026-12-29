@@ -32,7 +32,7 @@ function fakeChats() {
       entry.chat.updatedAt = time;
     },
     add(id, title, extra = {}) {
-      saved.set(id, { chat: { id, title, cwd: folder, model: '', effort: '', createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
+      saved.set(id, { chat: { id, title, cwd: folder, mode: '', model: '', effort: '', createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
       chats.write(id, 'user', 'Build the slip app', Date.now() - DAY);
       chats.write(id, 'assistant', [{ type: 'text', text: 'Built.' }], Date.now() - DAY + 1000);
     },
@@ -381,15 +381,41 @@ test('chats use the model they have in the Claude app, under the name on the lis
   engine.shutdown();
 });
 
-test('a chat made here keeps its model and effort when the Claude app first opens it', async () => {
+test('permissions follow the Claude app, but never to one that is not offered here', async () => {
+  const { engine, chats, runs, dir } = setup();
+  chats.add('a', 'Slip app', { mode: 'auto' });
+  chats.add('b', 'Matchups', { mode: 'bypassPermissions' });
+  chats.add('c', 'From a terminal');
+  const modes = (from = engine) => from.list().map((agent) => agent.mode);
+  await engine.syncChats(chats.list());
+  assert.deepEqual(modes(), ['auto', 'default', 'default']);
+  await engine.send('a', 'Go on');
+  await tick();
+  assert.equal(runs[0].options.permissionMode, 'auto');
+  runs[0].say({ ...ok, session_id: 'a' });
+  await tick();
+  await engine.setMode('a', 'plan');
+  chats.change('a', { mode: 'bypassPermissions' });
+  await engine.syncChats(chats.list());
+  assert.deepEqual(modes(), ['plan', 'default', 'default']);
+  engine.shutdown();
+
+  chats.change('a', { mode: 'acceptEdits' });
+  const again = setup({ chats, dir });
+  await again.engine.syncChats(chats.list());
+  assert.deepEqual(modes(again.engine), ['acceptEdits', 'default', 'default']);
+  again.engine.shutdown();
+});
+
+test('a chat made here keeps its settings when the Claude app first opens it', async () => {
   const { engine, chats, runs } = setup({ closingTime: 5 });
   const { id } = await engine.create({ prompt: 'Go', effort: 'low' });
   runs[0].say({ ...ok, session_id: 'own-1' });
   await tick();
-  chats.add('own-1', 'Go', { model: 'claude-sonnet-5-6', effort: 'high' });
+  chats.add('own-1', 'Go', { mode: 'auto', model: 'claude-sonnet-5-6', effort: 'high' });
   await engine.openInClaude(id);
   await engine.syncChats(chats.list());
-  assert.deepEqual([engine.list()[0].model, engine.list()[0].effort], ['', 'low']);
+  assert.deepEqual([engine.list()[0].mode, engine.list()[0].model, engine.list()[0].effort], ['default', '', 'low']);
   chats.change('own-1', { effort: 'max' });
   await engine.syncChats(chats.list());
   assert.deepEqual([engine.list()[0].model, engine.list()[0].effort], ['', 'max']);

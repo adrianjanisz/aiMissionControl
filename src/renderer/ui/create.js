@@ -6,6 +6,7 @@ import { createModelPicker } from './model.js';
 import { MODES } from './words.js';
 
 const MODEL_KEY = 'mission-control.model';
+const MODE_KEY = 'mission-control.mode';
 
 function savedModel() {
   try {
@@ -25,12 +26,19 @@ export function createForm({ bridge, models, onCreated }) {
   folderText.id = 'new-folder';
 
   const about = h('p', { class: 'form-about', 'aria-live': 'polite' });
-  const modes = MODES.map((entry, n) => {
-    const input = h('input', { type: 'radio', name: 'new-mode', value: entry.value, checked: n === 0 });
+  const modes = MODES.map((entry) => {
+    const input = h('input', { type: 'radio', name: 'new-mode', value: entry.value });
     input.addEventListener('change', () => setText(about, entry.about));
     return { input, el: h('label', { class: 'segment' }, input, h('span', null, entry.label)) };
   });
-  setText(about, MODES[0].about);
+
+  /** Starts with what was used last, except a plan: that is for one task. */
+  function resetMode() {
+    const last = MODES.findIndex((entry) => entry.value === localStorage.getItem(MODE_KEY));
+    modes[Math.max(last, 0)].input.checked = true;
+    setText(about, MODES[Math.max(last, 0)].about);
+  }
+  resetMode();
 
   let wanted = savedModel(); // what was last asked for, even while it is not on offer
   const picker = createModelPicker({
@@ -100,8 +108,7 @@ export function createForm({ bridge, models, onCreated }) {
   function reset() {
     name.value = '';
     cwd = null;
-    modes[0].input.checked = true;
-    setText(about, MODES[0].about);
+    resetMode();
     drawFolder();
     complain('');
   }
@@ -135,6 +142,7 @@ export function createForm({ bridge, models, onCreated }) {
     try {
       const agent = await bridge.create(request);
       localStorage.setItem(MODEL_KEY, JSON.stringify(wanted));
+      if (request.mode !== 'plan') localStorage.setItem(MODE_KEY, request.mode);
       reset();
       onCreated(agent);
     } catch (reason) {

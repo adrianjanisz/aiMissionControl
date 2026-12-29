@@ -8,27 +8,12 @@ export const STATUS_WORDS = {
   error: 'Stopped with an error',
 };
 
+/** The same choices, words and order as in the Claude app. */
 export const MODES = [
-  {
-    value: 'default',
-    label: 'Ask before changes',
-    about: 'It asks you before it changes files or runs commands.',
-  },
-  {
-    value: 'acceptEdits',
-    label: 'Edit files freely',
-    about: 'It edits files in its folder without asking. It still asks before running commands.',
-  },
-  {
-    value: 'auto',
-    label: 'Auto',
-    about: 'It edits files and runs commands by itself. Claude checks them for risks first, and asks you when it is not sure.',
-  },
-  {
-    value: 'plan',
-    label: 'Plan only',
-    about: 'It reads and writes up a plan. It does not change anything.',
-  },
+  { value: 'auto', label: 'Auto', about: 'Runs what it judges lower-risk, blocks the rest, rarely asks' },
+  { value: 'default', label: 'Manual', about: 'Asks before edits and most commands' },
+  { value: 'acceptEdits', label: 'Accept edits', about: 'Edits and deletes project files without asking' },
+  { value: 'plan', label: 'Plan', about: 'Explores and presents a plan before editing' },
 ];
 
 const EFFORT_WORDS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra', max: 'Max' };

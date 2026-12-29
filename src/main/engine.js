@@ -10,6 +10,13 @@ import { nameFromPrompt } from './naming.js';
 
 export const MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 
+// What a chat takes over from the Claude app, and where it remembers what it last was there.
+const FOLLOWED = {
+  mode: { seen: 'appMode', known: (mode) => MODES.includes(mode) },
+  model: { seen: 'appModel', known: (model) => model !== '' },
+  effort: { seen: 'appEffort', known: (effort) => EFFORTS.includes(effort) },
+};
+
 // Until Claude has said which models the account has.
 const ONLY_DEFAULT = [{ value: '', name: 'Default', description: 'Your account’s usual model', efforts: EFFORTS, older: false }];
 
@@ -420,8 +427,9 @@ export class Engine extends EventEmitter {
   #import(chat) {
     const name = clip(chat.title.replace(/\s+/g, ' ').trim(), 60) || 'Claude chat';
     const agent = this.#blank({
-      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default',
-      model: chat.model, effort: nearestEffort(chat.effort, EFFORTS), appModel: chat.model, appEffort: chat.effort,
+      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false,
+      mode: MODES.includes(chat.mode) ? chat.mode : 'default', model: chat.model, effort: nearestEffort(chat.effort, EFFORTS),
+      appMode: chat.mode, appModel: chat.model, appEffort: chat.effort,
       trusted: null, // asked when it is first used here
       createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [...chat.before, chat.id],
       imported: true, shared: true, listed: chat.listed === true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
@@ -465,16 +473,16 @@ export class Engine extends EventEmitter {
     this.#changed(agent, chat.updatedAt);
   }
 
-  /** The model and effort. Whichever app they were changed in last counts, but a chat made here keeps its own when the Claude app first opens it. */
-  #followSettings(agent, { model, effort }) {
-    const newModel = model !== '' && model !== agent.appModel;
-    const newEffort = EFFORTS.includes(effort) && effort !== agent.appEffort;
-    if (!newModel && !newEffort) return;
-    const { appModel, appEffort } = agent;
-    if (newModel) agent.appModel = model;
-    if (newEffort) agent.appEffort = effort;
-    if (newModel && (agent.imported || appModel)) agent.model = model;
-    if (newEffort && (agent.imported || appEffort)) agent.effort = effort;
+  /** Whichever app a setting was changed in last counts, but a chat made here keeps its own when the Claude app first opens it. */
+  #followSettings(agent, chat) {
+    let changed = false;
+    for (const [setting, { seen, known }] of Object.entries(FOLLOWED)) {
+      if (!known(chat[setting]) || chat[setting] === agent[seen]) continue;
+      if (agent.imported || agent[seen]) agent[setting] = chat[setting];
+      agent[seen] = chat[setting];
+      changed = true;
+    }
+    if (!changed) return;
     agent.effort = nearestEffort(agent.effort, this.#levels(agent));
     this.#close(agent); // the next message opens it again with these
     this.#changed(agent, agent.updatedAt);
@@ -556,7 +564,8 @@ export class Engine extends EventEmitter {
       listed: false, // the Claude app has shown it, so when it no longer does, it was deleted there
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
-      appModel: '', // what the Claude app last had it on
+      appMode: '', // what the Claude app last had it on
+      appModel: '',
       appEffort: '',
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
       activity: '',
@@ -585,6 +594,7 @@ export class Engine extends EventEmitter {
       made: saved.made === true,
       model: saved.model ?? '',
       effort: nearestEffort(saved.effort, EFFORTS),
+      appMode: saved.appMode ?? '',
       appModel: saved.appModel ?? '',
       appEffort: saved.appEffort ?? '',
       trusted: saved.trusted ?? (saved.imported ? null : false),
@@ -622,6 +632,7 @@ export class Engine extends EventEmitter {
       mode: agent.mode,
       model: agent.model,
       effort: agent.effort,
+      appMode: agent.appMode,
       appModel: agent.appModel,
       appEffort: agent.appEffort,
       trusted: agent.trusted,
