@@ -4,8 +4,10 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { toModels } from '../src/main/claude.js';
 import { Engine } from '../src/main/engine.js';
 import { Saves } from '../src/main/saves.js';
+import { EFFORTS } from '../src/renderer/efforts.js';
 import { fakeClaude, ok, says, tick } from './fakes.js';
 
 const folder = mkdtempSync(path.join(tmpdir(), 'eh-shared-'));
@@ -30,7 +32,7 @@ function fakeChats() {
       entry.chat.updatedAt = time;
     },
     add(id, title, extra = {}) {
-      saved.set(id, { chat: { id, title, cwd: folder, effort: '', createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
+      saved.set(id, { chat: { id, title, cwd: folder, model: '', effort: '', createdAt: 1, updatedAt: 1, archived: false, byPerson: true, listed: null, before: [], ...extra }, rows: [] });
       chats.write(id, 'user', 'Build the slip app', Date.now() - DAY);
       chats.write(id, 'assistant', [{ type: 'text', text: 'Built.' }], Date.now() - DAY + 1000);
     },
@@ -345,18 +347,52 @@ test('effort follows whichever app it was changed in last', async () => {
   again.engine.shutdown();
 });
 
-test('a chat made here keeps its effort when the Claude app first opens it', async () => {
+test('chats use the model they have in the Claude app, under the name on the list here', async () => {
+  const { engine, chats, runs, events } = setup();
+  chats.add('a', 'Slip app', { model: 'claude-opus-5-6', effort: 'xhigh' });
+  chats.add('b', 'Matchups', { model: 'claude-opus-5-5', effort: 'high' });
+  chats.add('c', 'From a terminal');
+  const settings = () => engine.list().map((agent) => [agent.model, agent.effort]);
+  await engine.syncChats(chats.list());
+  events.length = 0;
+  engine.setModels(toModels([
+    { value: 'default', displayName: 'Default', resolvedModel: 'claude-opus-5-6', supportsEffort: true, supportedEffortLevels: EFFORTS },
+    { value: 'opus', displayName: 'Opus 5.6', resolvedModel: 'claude-opus-5-6', supportsEffort: true, supportedEffortLevels: EFFORTS },
+    { value: 'claude-opus-5-5', displayName: 'Opus 5.5', resolvedModel: 'claude-opus-5-5', supportsEffort: true, supportedEffortLevels: EFFORTS, overflow: true },
+    { value: 'claude-opus-4-6', displayName: 'Opus 4.6', resolvedModel: 'claude-opus-4-6', supportsEffort: true, supportedEffortLevels: ['low', 'high'], overflow: true },
+  ]));
+  assert.deepEqual(settings(), [['opus', 'xhigh'], ['claude-opus-5-5', 'high'], ['', 'medium']]);
+  assert.deepEqual(events.map((event) => event.agent?.model ?? event.type), ['models', 'opus']);
+  await engine.send('b', 'Go on');
+  await tick();
+  assert.equal(runs[0].options.model, 'claude-opus-5-5');
+
+  chats.change('b', { model: 'claude-opus-5-6' });
+  await engine.syncChats(chats.list());
+  assert.equal(settings()[1][0], 'claude-opus-5-5'); // not while it works
+  runs[0].say({ ...ok, session_id: 'b' });
+  await tick();
+  await engine.setModel('a', 'claude-opus-4-6'); // changed here, and the app still says what it said before
+  await engine.syncChats(chats.list());
+  assert.deepEqual(settings(), [['claude-opus-4-6', 'high'], ['opus', 'high'], ['', 'medium']]);
+  await engine.send('b', 'And on');
+  await tick();
+  assert.equal(runs[1].options.model, 'claude-opus-5-6');
+  engine.shutdown();
+});
+
+test('a chat made here keeps its model and effort when the Claude app first opens it', async () => {
   const { engine, chats, runs } = setup({ closingTime: 5 });
   const { id } = await engine.create({ prompt: 'Go', effort: 'low' });
   runs[0].say({ ...ok, session_id: 'own-1' });
   await tick();
-  chats.add('own-1', 'Go', { effort: 'high' });
+  chats.add('own-1', 'Go', { model: 'claude-sonnet-5-6', effort: 'high' });
   await engine.openInClaude(id);
   await engine.syncChats(chats.list());
-  assert.equal(engine.list()[0].effort, 'low');
+  assert.deepEqual([engine.list()[0].model, engine.list()[0].effort], ['', 'low']);
   chats.change('own-1', { effort: 'max' });
   await engine.syncChats(chats.list());
-  assert.equal(engine.list()[0].effort, 'max');
+  assert.deepEqual([engine.list()[0].model, engine.list()[0].effort], ['', 'max']);
   engine.shutdown();
 });
 

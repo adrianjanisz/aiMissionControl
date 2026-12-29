@@ -43,6 +43,7 @@ export async function listModels(query, cwd) {
 export function toModels(rows) {
   const shape = (row) => ({
     value: row.value === 'default' ? '' : row.value,
+    id: row.resolvedModel ?? row.value,
     name: row.displayName,
     description: row.description ?? '',
     efforts: row.supportsEffort ? (row.supportedEffortLevels ?? []) : [],

@@ -118,6 +118,10 @@ export class Engine extends EventEmitter {
   setModels(models) {
     this.#models = models.length ? models : ONLY_DEFAULT;
     this.emit('event', { type: 'models' });
+    // Now it is known which one on the list each chat uses.
+    for (const agent of this.#agents.values()) {
+      if (!isAway(agent) && this.#modelOf(agent) !== agent.model) this.emit('event', { type: 'agent', agent: this.#view(agent) });
+    }
   }
 
   /** Without a prompt the chat just opens. Without a name either, the first message will name it. */
@@ -412,8 +416,8 @@ export class Engine extends EventEmitter {
   #import(chat) {
     const name = clip(chat.title.replace(/\s+/g, ' ').trim(), 60) || 'Claude chat';
     const agent = this.#blank({
-      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default', model: '',
-      effort: nearestEffort(chat.effort, EFFORTS), appEffort: chat.effort,
+      id: chat.id, name, unnamed: false, cwd: chat.cwd, made: false, mode: 'default',
+      model: chat.model, effort: nearestEffort(chat.effort, EFFORTS), appModel: chat.model, appEffort: chat.effort,
       trusted: null, // asked when it is first used here
       createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [...chat.before, chat.id],
       imported: true, shared: true, listed: chat.listed === true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
@@ -451,20 +455,24 @@ export class Engine extends EventEmitter {
       else if (archived) this.emit('event', { type: 'removed', id: agent.id });
       this.#changed(agent, chat.updatedAt);
     }
-    if (EFFORTS.includes(chat.effort) && chat.effort !== agent.appEffort && agent.state !== 'working') this.#followEffort(agent, chat.effort);
+    if (agent.state !== 'working') this.#followSettings(agent, chat);
     if (!chat.title || chat.title === agent.title || chat.title === agent.oldTitle) return;
     Object.assign(agent, { title: chat.title, oldTitle: '', name: clip(chat.title.replace(/\s+/g, ' ').trim(), 60), unnamed: false });
     this.#changed(agent, chat.updatedAt);
   }
 
-  /** Whichever app it was changed in last counts. A chat made here keeps its own level when the Claude app first opens it. */
-  #followEffort(agent, effort) {
-    const known = agent.imported || agent.appEffort;
-    agent.appEffort = effort;
-    if (known && effort !== agent.effort) {
-      this.#close(agent); // the next message opens it again with the new level
-      agent.effort = nearestEffort(effort, this.#levels(agent));
-    }
+  /** The model and effort. Whichever app they were changed in last counts, but a chat made here keeps its own when the Claude app first opens it. */
+  #followSettings(agent, { model, effort }) {
+    const newModel = model !== '' && model !== agent.appModel;
+    const newEffort = EFFORTS.includes(effort) && effort !== agent.appEffort;
+    if (!newModel && !newEffort) return;
+    const { appModel, appEffort } = agent;
+    if (newModel) agent.appModel = model;
+    if (newEffort) agent.appEffort = effort;
+    if (newModel && (agent.imported || appModel)) agent.model = model;
+    if (newEffort && (agent.imported || appEffort)) agent.effort = effort;
+    agent.effort = nearestEffort(agent.effort, this.#levels(agent));
+    this.#close(agent); // the next message opens it again with these
     this.#changed(agent, agent.updatedAt);
   }
 
@@ -509,8 +517,13 @@ export class Engine extends EventEmitter {
     return model;
   }
 
+  /** Its model on the list. The Claude app uses full names, so "claude-opus-5-6" can be "opus" here. The default comes first, so it is the last resort. */
+  #listed = ({ model }) => this.#models.find((entry) => entry.value === model) ?? this.#models.findLast((entry) => entry.id === model);
+
+  #modelOf = (agent) => this.#listed(agent)?.value ?? agent.model;
+
   /** The effort levels of its model. A chat can still hold a model that is no longer listed; then Claude decides what it accepts. */
-  #levels = (agent) => this.#models.find((entry) => entry.value === agent.model)?.efforts ?? EFFORTS;
+  #levels = (agent) => this.#listed(agent)?.efforts ?? EFFORTS;
 
   #checkEffort(levels, effort) {
     if (!levels.includes(effort)) throw new Error('That model does not have this effort level.');
@@ -539,7 +552,8 @@ export class Engine extends EventEmitter {
       listed: false, // the Claude app has shown it, so when it no longer does, it was deleted there
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
-      appEffort: '', // the level the Claude app last had it on
+      appModel: '', // what the Claude app last had it on
+      appEffort: '',
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
       activity: '',
       items: null, // read from disk when first needed
@@ -567,6 +581,7 @@ export class Engine extends EventEmitter {
       made: saved.made === true,
       model: saved.model ?? '',
       effort: nearestEffort(saved.effort, EFFORTS),
+      appModel: saved.appModel ?? '',
       appEffort: saved.appEffort ?? '',
       trusted: saved.trusted ?? (saved.imported ? null : false),
       createdAt: saved.createdAt,
@@ -603,6 +618,7 @@ export class Engine extends EventEmitter {
       mode: agent.mode,
       model: agent.model,
       effort: agent.effort,
+      appModel: agent.appModel,
       appEffort: agent.appEffort,
       trusted: agent.trusted,
       createdAt: agent.createdAt,
@@ -634,7 +650,7 @@ export class Engine extends EventEmitter {
       elsewhere,
       canOpen: agent.sessionId !== '',
       mode: agent.mode,
-      model: agent.model,
+      model: this.#modelOf(agent),
       effort: agent.effort,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,

@@ -52,6 +52,7 @@ type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 interface Model {
   value: string;           // '' is the account default and always comes first
+  id: string;              // its full name, as the Claude app saves it: "claude-sonnet-5-6". Only the engine needs it
   name: string;            // "Default (Opus 5.6)", "Sonnet 5.6"
   description: string;     // "Most efficient for simpler tasks"
   efforts: Effort[];       // levels it accepts. Empty: no effort control
@@ -161,8 +162,9 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - Side chats (`spawnedFrom.btw`) are left out, as in the app's own list, until they are moved out there (`lineageDetached`).
 - A chat leaves the map when it is archived there, or was `listed` there and no longer is. Never seen there (made in a
   terminal, say) means it stays.
-- `effort` follows the Claude app's level whenever that changes (`appEffort` is the last one seen), so whichever app it was
-  changed in last counts. The app is not told about a change made here. Without a level from anywhere it is medium.
+- `model` and `effort` follow the Claude app whenever they change there (`appModel` and `appEffort` are the last ones seen),
+  so whichever app it was changed in last counts. The app is not told about a change made here. Without anything from
+  there it is the account's default model on medium.
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.
