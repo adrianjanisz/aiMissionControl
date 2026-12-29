@@ -18,6 +18,21 @@ export const awaitsHelpers = (agent) => agent.helpers.some((helper) => isOn(help
 
 export const statusWord = (agent) => (agent.status === 'done' && stillRuns(agent) ? 'Replied' : (STATUS_WORDS[agent.status] ?? agent.status));
 
+/** What a helper or background command is doing, or how it went. */
+export function helperWord({ kind, status, activity }) {
+  if (status === 'done') return 'Done';
+  if (status === 'error') return activity || 'Failed';
+  return activity || (kind === 'command' ? 'Command running' : 'Working');
+}
+
+/** How long something has been going: "12s", "4m" or "1h 20m". */
+export function spent(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
 /** The same choices, words and order as in the Claude app. */
 export const MODES = [
   { value: 'auto', label: 'Auto', about: 'Runs what it judges lower-risk, blocks the rest, rarely asks' },

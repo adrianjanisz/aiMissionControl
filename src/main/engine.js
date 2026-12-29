@@ -265,6 +265,14 @@ export class Engine extends EventEmitter {
     await live.query.interrupt().catch(() => {});
   }
 
+  /** What a helper has done so far, or a command and what it has printed so far. */
+  async helper(id, helperId) {
+    const agent = this.#get(id);
+    const task = agent.helpers.get(helperId);
+    if (!task) throw new Error('It is done, and its steps are no longer kept.');
+    return task.view.kind === 'helper' ? [...task.items] : [await this.#commandItem(agent, task)];
+  }
+
   /** Ends one helper or background command. The rest of the chat goes on. */
   async stopHelper(id, helperId) {
     const agent = this.#get(id);
@@ -758,7 +766,9 @@ export class Engine extends EventEmitter {
       ...saved,
     };
     agent.helpers = new Helpers({
+      cwd: () => agent.cwd,
       onChange: () => this.#changed(agent),
+      onItem: (helperId, item) => this.emit('event', { type: 'helper', id: agent.id, helperId, item }),
       onEnd: (ended) => this.#helperEnded(agent, ended),
     });
     return agent;
@@ -923,6 +933,7 @@ export class Engine extends EventEmitter {
         tools: { type: 'preset', preset: 'claude_code' },
         settingSources: sourcesOf(agent.trusted),
         includePartialMessages: true,
+        forwardSubagentText: true, // what helpers say, next to what they do
         perTaskStopAffordance: true, // Stop ends the turn. What runs in the background is stopped one by one
         canUseTool: (tool, toolInput, context) => this.#ask(agent, live, tool, toolInput, context),
         stderr: (text) => {
@@ -1106,10 +1117,12 @@ export class Engine extends EventEmitter {
         if (!message.parent_tool_use_id) this.#receivePartial(agent, live, message.event);
         return;
       case 'assistant':
-        if (!message.parent_tool_use_id) this.#receiveAssistant(agent, live, message);
+        if (message.parent_tool_use_id) agent.helpers.hear(message);
+        else this.#receiveAssistant(agent, live, message);
         return;
       case 'user':
-        if (!message.parent_tool_use_id) this.#receiveResults(agent, message);
+        if (message.parent_tool_use_id) agent.helpers.hear(message);
+        else this.#receiveResults(agent, message);
         return;
       case 'conversation_reset':
         return this.#startOver(agent);
@@ -1153,10 +1166,23 @@ export class Engine extends EventEmitter {
     const words = { completed: `"${name}" is done.`, failed: `"${name}" failed.`, stopped: `"${name}" was stopped.`, 'by you': `You stopped "${name}".` };
     // In the middle of a turn that line would only be in the way.
     if (how === 'by you' || agent.state !== 'working') this.#note(agent, 'info', words[how]);
-    const over = how === 'completed' || how === 'failed' ? summary : 'It was stopped.';
-    const output = (kind === 'command' && (await this.#outputOf(agent, id))) || over;
+    let output = how === 'completed' || how === 'failed' ? summary : 'It was stopped.';
+    if (kind === 'command') {
+      const item = await this.#commandItem(agent, agent.helpers.get(id));
+      this.emit('event', { type: 'helper', id: agent.id, helperId: id, item });
+      output = item.output || output;
+    }
     const step = this.#items(agent).findLast((item) => item.id === toolUseId);
     if (step) this.#put(agent, { ...step, status: how === 'completed' ? 'ok' : 'error', output: resultText(output, OUTPUT_LIMIT) });
+  }
+
+  /** A background command as one step. */
+  async #commandItem(agent, { view, toolUseId }) {
+    const step = this.#items(agent).findLast((item) => item.id === toolUseId) ?? agent.helpers.step(toolUseId);
+    return {
+      id: view.id, kind: 'tool', tool: 'Bash', title: view.name, detail: step?.detail ?? '',
+      status: { working: 'running', done: 'ok', error: 'error' }[view.status], output: await this.#outputOf(agent, view.id), at: view.startedAt,
+    };
   }
 
   /** The end of what a command has printed so far, or ''. */

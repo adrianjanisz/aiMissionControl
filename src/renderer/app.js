@@ -16,7 +16,7 @@ const store = createStore(bridge);
 const ui = createUI({ root: document.getElementById('ui'), store, bridge });
 const space = createSpace({
   container: document.getElementById('space'),
-  onSelect: (id) => store.select(id),
+  onSelect: (id, helperId) => store.select(id, helperId),
   onCore: () => ui.openCreate(),
 });
 

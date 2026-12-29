@@ -116,7 +116,8 @@ type Pending =
                    options: { label: string; description: string }[] }[] };
 
 type Item =
-  | { id: string; kind: 'user'; text: string; pictures?: Picture[]; at: number } // text is '' when only pictures were sent
+  | { id: string; kind: 'user'; text: string; pictures?: Picture[]; at: number; by?: string }
+      // by: who asked, when it was not the user. text is '' when only pictures were sent
   | { id: string; kind: 'assistant'; text: string; streaming: boolean; at: number } // markdown
   | { id: string; kind: 'tool'; tool: string; title: string; detail: string;
       status: 'running' | 'ok' | 'error'; output: string; pictures?: Picture[]; at: number } // the ones Claude looked at
@@ -148,6 +149,10 @@ removePicture(id, pictureId): Promise<void> // one that was not sent after all
 draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden
 saveDraft(id, { text, pictures: string[] }): Promise<void> // send() clears it by itself, and leaves it when sending fails
 interrupt(id): Promise<void>         // ends the turn. What runs in the background goes on
+helper(id, helperId): Promise<Item[]>
+  // What a helper has done so far, starting with what Claude asked it to do. Only the newest 200 are held, and none
+  // once it has left `helpers`. A command is one tool item with what it has printed so far: ask again for more
+stopHelper(id, helperId): Promise<void> // ends one helper or background command. Everything else goes on
 respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
   // a plan:     { allow: true, mode?: Mode } goes on in that mode, or in `next`. With allow: false it stays in plan
@@ -184,6 +189,7 @@ useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
+  // { type: 'helper', id, helperId, item }  the same as 'item', for what a helper does
   // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'limits', limits } | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
   // { type: 'away', away }  the window was closed to the tray, or came back. The music stops, the sounds of the agents do not
   // { type: 'zoom', percent, full }  the user changed the zoom. full: they want more, but the window has no room for it
@@ -274,9 +280,13 @@ store.agents            // Map<id, Agent>
 store.items(id)         // Item[] (empty until loadTranscript resolves)
 store.loadTranscript(id)
 store.selected          // id | null
-store.select(id | null)
+store.select(id | null, helperId?) // with a helperId its steps are shown over the conversation, without one the conversation
+store.helper            // the Helper to show, or null. It stays when it leaves Agent.helpers, until something else is selected
+store.helperItems       // Item[] (empty until loadHelper resolves)
+store.loadHelper()
 store.auth              // Auth
-store.subscribe(fn)     // fn({ type: 'agent' | 'removed' | 'item' | 'delta' | 'items' | 'select' | 'auth', id, ... }); returns unsubscribe
+store.subscribe(fn)     // fn({ type: 'agent' | 'removed' | 'item' | 'delta' | 'items' | 'select' | 'auth' |
+                        //      'helper' | 'helper-item' | 'helper-items', id, ... }); returns unsubscribe
 ```
 
 ## Modules

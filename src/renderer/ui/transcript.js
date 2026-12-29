@@ -9,7 +9,8 @@ const TRIM_AT = 200;
 function createUserMessage(block, pictures) {
   const text = h('div', { class: 'msg-user-text' });
   const shown = pictures.createShown({ one: [280, 210], few: [160, 96], crowd: [110, 64] });
-  const el = h('div', { class: 'msg-user' }, h('span', { class: 'sr' }, 'You:'), shown.el, text);
+  const { by } = block.items.values().next().value; // only when it was not you
+  const el = h('div', { class: 'msg-user' }, h('span', { class: by ? 'msg-by' : 'sr' }, by ? `${by} asked` : 'You:'), shown.el, text);
   const update = () => {
     const [item] = block.items.values();
     shown.update(item);

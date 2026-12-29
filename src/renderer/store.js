@@ -4,16 +4,19 @@ export function createStore(bridge) {
   const transcripts = new Map(); // id -> { items, index, loaded, loading }
   const listeners = new Set();
   let selected = null;
+  let shown = null; // { helper, entry }: the helper whose steps are open. It stays here when it leaves the map, until it is closed
   let auth = { state: 'checking', message: '' };
 
   const emit = (change) => {
     for (const fn of [...listeners]) fn(change);
   };
 
+  const blank = () => ({ items: [], index: new Map(), loaded: false, loading: null });
+
   function transcript(id) {
     let entry = transcripts.get(id);
     if (!entry) {
-      entry = { items: [], index: new Map(), loaded: false, loading: null };
+      entry = blank();
       transcripts.set(id, entry);
     }
     return entry;
@@ -29,10 +32,32 @@ export function createStore(bridge) {
     }
   }
 
+  function fill(entry, saved) {
+    // Anything that streamed in while this was loading is newer than the saved copy.
+    const live = entry.items;
+    entry.items = [];
+    entry.index = new Map();
+    for (const item of saved) upsert(entry, item);
+    for (const item of live) upsert(entry, item);
+    entry.loaded = true;
+  }
+
+  function followHelper({ id, helpers }) {
+    if (!shown || id !== selected) return;
+    const now = helpers.find((helper) => helper.id === shown.helper.id);
+    // Gone without a word: the chat was closed, and the helper with it.
+    const cut = { ...shown.helper, status: 'error', activity: 'Stopped' };
+    if (now) shown.helper = now;
+    else if (shown.helper.status === 'working') shown.helper = cut;
+    else return;
+    emit({ type: 'helper', id });
+  }
+
   bridge.onEvent((event) => {
     if (event.type === 'agent') {
       agents.set(event.agent.id, event.agent);
       emit({ type: 'agent', id: event.agent.id });
+      followHelper(event.agent);
     } else if (event.type === 'removed') {
       agents.delete(event.id);
       transcripts.delete(event.id);
@@ -41,6 +66,10 @@ export function createStore(bridge) {
     } else if (event.type === 'item') {
       upsert(transcript(event.id), event.item);
       emit({ type: 'item', id: event.id, item: event.item });
+    } else if (event.type === 'helper') {
+      if (event.id !== selected || event.helperId !== shown?.helper.id) return;
+      upsert(shown.entry, event.item);
+      emit({ type: 'helper-item', id: event.id, item: event.item });
     } else if (event.type === 'delta') {
       const entry = transcript(event.id);
       const at = entry.index.get(event.itemId);
@@ -65,6 +94,16 @@ export function createStore(bridge) {
     get auth() {
       return auth;
     },
+    /** The helper to show instead of the conversation, or null. */
+    get helper() {
+      return shown?.helper ?? null;
+    },
+    get helperItems() {
+      return shown?.entry.items ?? [];
+    },
+    get helperLoaded() {
+      return shown?.entry.loaded ?? false;
+    },
     items: (id) => transcripts.get(id)?.items ?? [],
     isLoaded: (id) => transcripts.get(id)?.loaded ?? false,
 
@@ -83,13 +122,7 @@ export function createStore(bridge) {
       entry.loading ??= bridge
         .transcript(id)
         .then((saved) => {
-          // Anything that streamed in while this was loading is newer than the saved copy.
-          const live = entry.items;
-          entry.items = [];
-          entry.index = new Map();
-          for (const item of saved) upsert(entry, item);
-          for (const item of live) upsert(entry, item);
-          entry.loaded = true;
+          fill(entry, saved);
           emit({ type: 'items', id });
         })
         .finally(() => {
@@ -98,11 +131,27 @@ export function createStore(bridge) {
       return entry.loading;
     },
 
-    select(id) {
+    /** What the open helper has done so far. Asked again for a command, whose output does not arrive by itself. */
+    async loadHelper() {
+      const at = shown;
+      const items = await bridge.helper(selected, at.helper.id);
+      if (shown !== at) return;
+      if (at.helper.kind === 'command') at.entry = blank();
+      fill(at.entry, items);
+      emit({ type: 'helper-items', id: selected });
+    },
+
+    /** Opens an agent, or what one of its helpers has done. Without a helper it is the conversation again. */
+    select(id, helperId = null) {
       const next = id !== null && agents.has(id) ? id : null;
-      if (next === selected) return;
+      const helper = agents.get(next)?.helpers.find((entry) => entry.id === helperId) ?? null;
+      const moved = next !== selected;
+      const turned = helper?.id !== shown?.helper.id;
+      if (!moved && !turned) return;
       selected = next;
-      emit({ type: 'select', id: next });
+      shown = helper && { helper, entry: blank() };
+      if (moved) emit({ type: 'select', id: next });
+      if (turned || helper) emit({ type: 'helper', id: next });
     },
 
     subscribe(fn) {

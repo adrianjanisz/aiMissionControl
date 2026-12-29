@@ -1,7 +1,9 @@
 // What works beside the conversation: subagents, and commands left running in the background.
-import { clip } from './describe.js';
+import { clip, describeTool, resultText } from './describe.js';
 
 const LINGER = 4_000; // how long a finished one stays on the map
+const KEPT = 200; // steps and replies of one helper that are held. The oldest go first
+const OUTPUT_LIMIT = 4_000; // characters of a step's output that are kept
 
 const isHelper = (task) => ['local_agent', 'local_workflow'].includes(task.task_type) || Boolean(task.subagent_type);
 
@@ -12,18 +14,24 @@ export function listed([first, ...rest], one = '', many = one) {
 
 /** One for each agent. It reads the SDK's task messages and keeps the Helper[] of docs/CONTRACT.md. */
 export class Helpers {
-  #all = new Map(); // task id -> { view, run, toolUseId, background, stopping, timer }
+  #all = new Map(); // task id -> { view, run, toolUseId, background, stopping, timer, items }
   #front = new Map(); // commands the turn is waiting for. They only count once they are moved to the background
+  #cwd;
   #onChange;
+  #onItem;
   #onEnd;
 
   /**
+   * cwd()         the agent's folder, to shorten paths
    * onChange()    `views` changed
+   * onItem(id, item)  a helper did or said something, or a step of it is over
    * onEnd(ended)  one that ran in the background ended: { id, name, kind, toolUseId, how, summary }.
    *               how is 'completed', 'failed', 'stopped' or 'by you'
    */
-  constructor({ onChange, onEnd }) {
+  constructor({ cwd, onChange, onItem, onEnd }) {
+    this.#cwd = cwd;
     this.#onChange = onChange;
+    this.#onItem = onItem;
     this.#onEnd = onEnd;
   }
 
@@ -47,6 +55,18 @@ export class Helpers {
   isBehind = (id) => this.isRunning(id) && this.#all.get(id).background;
 
   name = (id) => this.#all.get(id)?.view.name ?? '';
+
+  /** { view, toolUseId, items }, or undefined when it is no longer kept. items is what a helper did, and empty for a command. */
+  get = (id) => this.#all.get(id);
+
+  /** The step of a helper with this id, or undefined. Helpers can leave commands running too. */
+  step(toolUseId) {
+    for (const { items } of this.#all.values()) {
+      const step = items.findLast((item) => item.id === toolUseId);
+      if (step) return step;
+    }
+    return undefined;
+  }
 
   /** The user wants this one to stop, or changed their mind because it did not work. */
   setStopping(id, stopping) {
@@ -74,6 +94,25 @@ export class Helpers {
     }
   }
 
+  /** Takes a message out of a helper's own conversation. */
+  hear({ type, uuid, agent_id: id, parent_tool_use_id: toolUseId, message }) {
+    const task = this.#all.get(id) ?? [...this.#all.values()].find((other) => other.toolUseId === toolUseId);
+    if (!task || !Array.isArray(message.content)) return;
+    message.content.forEach((block, n) => {
+      if (type === 'assistant' && block.type === 'text' && block.text.trim()) {
+        this.#put(task, { id: `${uuid}-${n}`, kind: 'assistant', text: block.text, streaming: false, at: Date.now() });
+        this.#setActivity(task, 'Writing a reply');
+      } else if (type === 'assistant' && block.type === 'tool_use') {
+        const { doing, detail } = describeTool(block.name, block.input, this.#cwd());
+        this.#put(task, { id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: 'running', output: '', at: Date.now() });
+        this.#setActivity(task, doing);
+      } else if (type === 'user' && block.type === 'tool_result') {
+        const step = task.items.findLast((item) => item.id === block.tool_use_id);
+        if (step) this.#put(task, { ...step, status: block.is_error ? 'error' : 'ok', output: resultText(block.content, OUTPUT_LIMIT) });
+      }
+    });
+  }
+
   /** The turn is over, so nothing it was waiting for still runs. */
   turnOver() {
     this.#front.clear();
@@ -86,22 +125,38 @@ export class Helpers {
     this.#front.clear();
   }
 
+  #setActivity(task, activity) {
+    if (task.view.status !== 'working' || task.view.activity === activity) return;
+    task.view = { ...task.view, activity };
+    this.#onChange();
+  }
+
+  #put(task, item) {
+    const at = task.items.findLastIndex((other) => other.id === item.id);
+    if (at < 0) task.items.push(item);
+    else task.items[at] = item;
+    if (task.items.length > KEPT) task.items.shift();
+    this.#onItem(task.view.id, item);
+  }
+
   #start(entry, background) {
     const known = this.#all.get(entry.task_id);
     if (known?.view.status === 'working') {
       // The full list can come before the message that it started.
       known.toolUseId ??= entry.tool_use_id;
+      this.#putPrompt(known, entry);
       return;
     }
     clearTimeout(known?.timer);
     this.#front.delete(entry.task_id);
     const kind = isHelper(entry) ? 'helper' : 'command';
-    this.#all.set(entry.task_id, {
+    const task = {
       run: entry.run_id,
       toolUseId: entry.tool_use_id,
       background,
       stopping: false,
       timer: null,
+      items: known?.items ?? [],
       view: {
         id: entry.task_id,
         name: clip(String(entry.description ?? '').replace(/\s+/g, ' ').trim(), 60) || (kind === 'helper' ? 'Helper' : 'Command'),
@@ -110,8 +165,15 @@ export class Helpers {
         activity: '',
         startedAt: entry.startedAt ?? Date.now(),
       },
-    });
+    };
+    this.#all.set(entry.task_id, task);
     this.#onChange();
+    this.#putPrompt(task, entry);
+  }
+
+  /** What Claude asked it to do comes first. */
+  #putPrompt(task, { prompt, run_id: run = '' }) {
+    if (task.view.kind === 'helper' && prompt) this.#put(task, { id: `ask-${task.view.id}-${run}`, kind: 'user', by: 'Claude', text: prompt, at: Date.now() });
   }
 
   /** `tasks` is everything that runs in the background now, so a message that got lost never leaves one running here for good. */
@@ -134,6 +196,8 @@ export class Helpers {
     const [status, activity] = { completed: ['done', ''], stopped: ['error', 'Stopped'], failed: ['error', 'Failed'] }[how];
     task.view = { ...task.view, status, activity };
     const { id } = task.view;
+    // Steps that were cut off never report back.
+    for (const item of task.items) if (item.status === 'running') this.#put(task, { ...item, status: 'error' });
     task.timer = setTimeout(() => {
       this.#all.delete(id);
       this.#onChange();

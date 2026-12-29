@@ -2,6 +2,7 @@
 import { createComposer } from './composer.js';
 import { createDeletion } from './deletion.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
+import { createHelpers } from './helpers.js';
 import { createModelPicker } from './model.js';
 import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
@@ -52,11 +53,21 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     viewer,
     blocked,
     onSend(id, text, pictures) {
-      if (id === current) transcript.toLatest();
+      if (id === current) {
+        helpers.back();
+        transcript.toLatest();
+      }
       return bridge.send(id, text, pictures);
     },
     onStop: (id) => bridge.interrupt(id),
   });
+  const helpers = createHelpers({
+    store,
+    bridge,
+    transcript: createTranscript(createPictures({ viewer, owner: () => current, items: () => store.helperItems })),
+    onClosed: () => composer.input.focus({ preventScroll: true }),
+  });
+  transcript.el.append(helpers.view);
   // What the next reply runs with, next to where it is asked for.
   const mode = h('select', { class: 'select quiet', 'aria-label': 'Permissions' }, MODES.map((entry) => h('option', { value: entry.value, title: entry.about }, entry.label)));
   const picker = createModelPicker({
@@ -75,7 +86,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     'aria-label': 'Panel width',
     title: 'Drag to resize',
   });
-  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, composer.el, tools, viewer.el);
+  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, helpers.strip, composer.el, tools, viewer.el);
   composer.takeDrops(el);
 
   let current = null;
@@ -454,7 +465,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
         endRename(false);
         return true;
       }
-      return false;
+      return helpers.back();
     },
   };
 }

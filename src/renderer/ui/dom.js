@@ -36,6 +36,7 @@ const ICONS = {
     ['path', { d: 'M6.5 3H3v10h10V9.5' }],
     ['path', { d: 'M9.5 2.5h4v4M13.2 2.8L7.5 8.5' }],
   ],
+  back: [['path', { d: 'M13 8H3M7 4L3 8l4 4' }]],
   chevron: [['path', { d: 'M6 4l4 4-4 4' }]],
   down: [['path', { d: 'M8 3v10M4 9l4 4 4-4' }]],
   send: [['path', { d: 'M8 13V3M4 7l4-4 4 4' }]],

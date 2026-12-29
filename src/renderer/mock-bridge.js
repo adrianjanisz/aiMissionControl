@@ -58,6 +58,16 @@ const REPLY = [
   'The one gap left is a source for the population figure.',
 ];
 
+// What a helper does, one after the other.
+const HELPER_STEPS = [
+  ['Glob', 'Looking for *.html', '**/*.html', 'index.html\nabout.html\nwork/kites.html\nwork/harbour.html'],
+  ['Read', 'Reading index.html', 'index.html', '212 lines'],
+  ['Grep', 'Searching for "href="', 'href=', '37 matches in 4 files'],
+  ['WebFetch', 'Reading a page', 'https://example.com/kites', '200 OK'],
+  ['Read', 'Reading work/harbour.html', 'work/harbour.html', '148 lines'],
+  ['WebFetch', 'Reading a page', 'https://example.com/old-press-page', '404 Not Found'],
+];
+
 const PLAN = [
   '# Three new skins for the karambit',
   '**Goal:** every skin works in the shop and in the inventory, without changing the knife itself.',
@@ -138,9 +148,76 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     return id;
   }
 
-  const helper = (name, activity, minutes, extra = {}) => ({
-    id: uid('h'), name, kind: 'helper', status: 'working', activity, startedAt: Date.now() - minutes * MIN, ...extra,
-  });
+  const work = new Map(); // helper id -> what it has done so far
+
+  function helper(name, minutes, prompt, steps = 3) {
+    const id = uid('h');
+    const startedAt = Date.now() - minutes * MIN;
+    work.set(id, [
+      { id: uid('i'), kind: 'user', by: 'Claude', text: prompt, at: startedAt },
+      { id: uid('i'), kind: 'assistant', text: 'I start with every page there is, then I follow the links one by one.', streaming: false, at: startedAt },
+      ...HELPER_STEPS.slice(0, steps).map(([tool, title, detail, output], n) => ({
+        id: uid('i'), kind: 'tool', tool, title, detail, status: n === steps - 1 ? 'running' : 'ok', output: n === steps - 1 ? '' : output, at: startedAt,
+      })),
+    ]);
+    return { id, name, kind: 'helper', status: 'working', activity: HELPER_STEPS[steps - 1][1], startedAt };
+  }
+
+  function command(name, minutes, line, output) {
+    const id = uid('h');
+    const startedAt = Date.now() - minutes * MIN;
+    work.set(id, [{ id, kind: 'tool', tool: 'Bash', title: name, detail: line, status: 'running', output, at: startedAt }]);
+    return { id, name, kind: 'command', status: 'working', activity: '', startedAt };
+  }
+
+  function patchHelper(id, helperId, changes) {
+    const { helpers } = agents.get(id);
+    patch(id, { helpers: helpers.map((entry) => (entry.id === helperId ? { ...entry, ...changes } : entry)) });
+  }
+
+  function putWork(id, helperId, item) {
+    const list = work.get(helperId);
+    const at = list.findIndex((other) => other.id === item.id);
+    if (at < 0) list.push(item);
+    else list[at] = item;
+    emit({ type: 'helper', id, helperId, item });
+  }
+
+  /** What an agent says when its turn is over. */
+  function quiet(agent, otherwise) {
+    const on = agent.helpers.filter((entry) => entry.status === 'working');
+    if (!on.length) return otherwise;
+    return `Still running: ${on[0].name}${on.length > 1 ? ` and ${on.length - 1} more` : ''}`;
+  }
+
+  async function endHelper(id, helperId, changes) {
+    for (const item of work.get(helperId)) if (item.status === 'running') putWork(id, helperId, { ...item, status: changes.status === 'done' ? 'ok' : 'error' });
+    patchHelper(id, helperId, changes);
+    const agent = agents.get(id);
+    if (!['working', 'needs'].includes(agent.status)) patch(id, { activity: quiet(agent, agent.status === 'done' ? 'Finished' : '') });
+    await wait(4000);
+    if (agents.has(id)) patch(id, { helpers: agents.get(id).helpers.filter((entry) => entry.id !== helperId) });
+  }
+
+  /** The next step of a helper, or the next line a command prints. */
+  function goOn(id, { id: helperId, kind }, n) {
+    const list = work.get(helperId);
+    const last = list.at(-1);
+    if (kind === 'command') {
+      const lines = last.output.trimEnd().split('\n').slice(-60);
+      list[0] = { ...last, output: `${[...lines, `${new Date().toLocaleTimeString()}  GET /work/harbour.html  200`].join('\n')}\n` };
+      return;
+    }
+    if (last.status === 'running') putWork(id, helperId, { ...last, status: 'ok', output: HELPER_STEPS.find((step) => step[1] === last.title)[3] });
+    if (list.length > 30) {
+      putWork(id, helperId, { id: uid('i'), kind: 'assistant', text: 'All links work, except the one to the **old press page**. It gives a 404.', streaming: false, at: Date.now() });
+      endHelper(id, helperId, { status: 'done', activity: '' });
+      return;
+    }
+    const [tool, title, detail] = HELPER_STEPS[n % HELPER_STEPS.length];
+    putWork(id, helperId, { id: uid('i'), kind: 'tool', tool, title, detail, status: 'running', output: '', at: Date.now() });
+    patchHelper(id, helperId, { activity: title });
+  }
 
   const permission = () => ({
     id: uid('p'),
@@ -185,16 +262,21 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
 
   const SEEDS = [
     ['History essay', 'needs', { activity: 'Has a question', pending: question(), pendingCount: 1 }],
-    ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [helper('Check links', 'Reading index.html', 2.4), helper('Find photos', 'Searching the web', 1.1)] }],
+    ['Portfolio site', 'working', { cwd: 'C:\\Users\\you\\Desktop\\portfolio', activity: 'Editing styles.css', helpers: [
+      helper('Check links', 2.4, 'Go through every page of the site and check that each link still works. Tell me which ones do not, and on which page they are.'),
+      command('Serve the site', 11, 'npx serve . --listen 5173', 'Serving!\n\n- Local:    http://localhost:5173\n- Network:  http://192.168.1.20:5173\n\n'),
+    ] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
     ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'In the Claude app', elsewhere: 'busy' }],
     ['Karambit skins', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', mode: 'plan', activity: 'Has a plan for you', pending: plan(), pendingCount: 1 }],
     ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
-    ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Finished' }],
+    ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Still running: Test every season since 2010', helpers: [
+      command('Test every season since 2010', 74, 'python -m backtest --from 2010 --to 2026 --workers 6', '2010  ok\n2011  ok\n2012  ok\n'),
+    ] }],
     ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms' }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
     ['Summer budget', 'idle'],
-    ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [helper('Check accents', 'Reading deck-03.csv', 0.5)] }],
+    ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [helper('Check accents', 0.5, 'Check the accents in every deck.', 2)] }],
     ['Trip to Kraków', 'idle'],
     ['Resume rewrite', 'done', { activity: 'Finished' }],
     ['Physics problem set about rotating reference frames', 'working', { activity: 'Reading chapter-11.pdf' }],
@@ -268,7 +350,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     await stream(id, run);
     if (!alive()) return;
     runs.delete(id);
-    patch(id, { status: 'done', activity: 'Finished', helpers: [], turns: agents.get(id).turns + 1 });
+    patch(id, { status: 'done', activity: quiet(agents.get(id), 'Finished'), turns: agents.get(id).turns + 1 });
   }
 
   if (live) {
@@ -277,6 +359,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       const working = [...agents.values()].filter((agent) => agent.status === 'working' && !agent.elsewhere && !runs.has(agent.id));
       const agent = working[n % Math.max(1, working.length)];
       if (agent) patch(agent.id, { activity: STEPS[n % STEPS.length][1] });
+      for (const { id, helpers } of agents.values()) for (const entry of helpers) if (entry.status === 'working') goOn(id, entry, n);
       n++;
     }, 2600);
   }
@@ -316,7 +399,18 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     async interrupt(id) {
       runs.delete(id);
       put(id, { id: uid('i'), kind: 'notice', tone: 'info', text: 'You stopped this turn.', at: Date.now() });
-      patch(id, { status: 'idle', activity: '', helpers: [], pending: null, pendingCount: 0 });
+      patch(id, { status: 'idle', activity: quiet(agents.get(id), ''), pending: null, pendingCount: 0 });
+    },
+    async helper(id, helperId) {
+      await wait(120);
+      if (!agents.get(id)?.helpers.some((entry) => entry.id === helperId)) throw new Error('It is done, and its steps are no longer kept.');
+      return structuredClone(work.get(helperId));
+    },
+    async stopHelper(id, helperId) {
+      await wait(400);
+      const { name } = agents.get(id).helpers.find((entry) => entry.id === helperId);
+      put(id, { id: uid('i'), kind: 'notice', tone: 'info', text: `You stopped "${name}".`, at: Date.now() });
+      endHelper(id, helperId, { status: 'error', activity: 'Stopped' });
     },
     async respond(id, pendingId, response) {
       const { pending } = agents.get(id) ?? {};
@@ -366,7 +460,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       emit({ type: 'hidden' });
     },
     async markSeen(id) {
-      if (agents.get(id)?.status === 'done') patch(id, { status: 'idle', activity: '' });
+      if (agents.get(id)?.status === 'done') patch(id, { status: 'idle', activity: quiet(agents.get(id), '') });
     },
     async remove(id) {
       await wait(900);
