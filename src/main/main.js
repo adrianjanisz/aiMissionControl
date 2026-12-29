@@ -89,6 +89,8 @@ const calls = {
       effort: optional(request?.effort, 20),
     }),
   send: (id, message) => engine.send(text(id, 100), text(message, 200_000)),
+  draft: (id) => engine.draft(text(id, 100)),
+  saveDraft: (id, draft) => engine.saveDraft(text(id, 100), text(draft?.text, 200_000)),
   interrupt: (id) => engine.interrupt(text(id, 100)),
   respond: (id, pendingId, response) => engine.respond(text(id, 100), text(pendingId, 200), response),
   rename: (id, name) => engine.rename(text(id, 100), text(name, 200)),

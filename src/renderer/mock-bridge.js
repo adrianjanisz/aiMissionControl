@@ -62,6 +62,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
   const agents = new Map();
   const items = new Map();
   const hidden = new Map();
+  const drafts = new Map();
   let serial = 0;
   let auth = { state: signedIn ? 'in' : 'out', message: '' };
   let speech = { state: speechState, progress: 0, size: 412_000_000, message: '' };
@@ -171,6 +172,8 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     seed(n < SEEDS.length ? name : `${name} ${Math.floor(n / SEEDS.length) + 1}`, status, structuredClone(extra ?? {}));
   }
 
+  for (const { id, name } of agents.values()) if (name === 'Karambit skins') drafts.set(id, { text: 'Can you also make a gold one', pictures: [] });
+
   const runs = new Map(); // id -> token, so a stopped turn quits
 
   async function stream(id, run) {
@@ -248,6 +251,8 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       put(id, { id: uid('i'), kind: 'user', text, at: Date.now() });
       if (!runs.has(id)) turn(id);
     },
+    draft: async (id) => structuredClone(drafts.get(id) ?? { text: '', pictures: [] }),
+    saveDraft: async (id, { text }) => void drafts.set(id, { text, pictures: [] }),
     async interrupt(id) {
       runs.delete(id);
       put(id, { id: uid('i'), kind: 'notice', tone: 'info', text: 'You stopped this turn.', at: Date.now() });

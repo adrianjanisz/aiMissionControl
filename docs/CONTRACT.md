@@ -113,6 +113,8 @@ watch(id | null): Promise<void>      // the agent on screen. What is said in its
 create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
   // no cwd: a folder is made in Documents/AI Mission Control. No name: the first message names the agent and its folder
 send(id, text): Promise<void>        // while working, the message is queued for the agent. Rejects while `elsewhere` is set
+draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden
+saveDraft(id, { text }): Promise<void> // send() clears it by itself, and leaves it when sending fails
 interrupt(id): Promise<void>
 respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
@@ -149,6 +151,8 @@ onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
   // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'limits', limits } | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+
+interface Draft { text: string }
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';

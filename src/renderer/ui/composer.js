@@ -2,6 +2,7 @@
 import { createCommands } from './commands.js';
 import { createDictation } from './dictation.js';
 import { button, explain, h, icon } from './dom.js';
+import { createDrafts } from './drafts.js';
 
 export function createComposer({ bridge, onSend, onStop, blocked }) {
   const input = h('textarea', { class: 'compose-input', rows: 1, 'aria-label': 'Message', 'aria-describedby': 'compose-hint compose-error' });
@@ -14,7 +15,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     bridge,
     input,
     owner: () => id,
-    deliver: (agentId, change) => setDraft(agentId, change(drafts.get(agentId) ?? '')),
+    deliver: (agentId, change) => setDraft(agentId, change(drafts.get(agentId).text)),
     onChange: () => draw(),
   });
   const el = h(
@@ -24,7 +25,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     h('div', { class: 'compose-box' }, commands.el, input, h('div', { class: 'compose-row' }, hint, stop, commands.opener, dictation.el, send)),
   );
 
-  const drafts = new Map(); // agent id -> text
+  const drafts = createDrafts({ bridge, onLoad: (agentId) => agentId === id && show() });
   const problems = new Map(); // agent id -> text
   let id = null;
   let locked = false; // the Claude app is working on this chat
@@ -38,10 +39,16 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     send.disabled = locked || dictation.active || input.value.trim() === '';
   }
 
+  /** Puts the draft of the agent on screen into the box. */
+  function show() {
+    const { text } = drafts.get(id);
+    if (input.value !== text) input.value = text;
+    draw();
+  }
+
   function setDraft(agentId, text) {
-    if (text) drafts.set(agentId, text);
-    else drafts.delete(agentId);
-    if (agentId === id && input.value !== text) input.value = text;
+    drafts.set(agentId, { text });
+    if (agentId === id) show();
   }
 
   async function submit() {
@@ -53,23 +60,22 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
       draw();
       return;
     }
-    setDraft(to, '');
     problems.delete(to);
-    draw();
-    try {
-      await onSend(to, text);
-    } catch (reason) {
-      const since = drafts.get(to);
-      setDraft(to, since ? `${text}\n\n${since}` : text);
-      problems.set(to, `Not sent: ${explain(reason, 'something went wrong. Try again.')}`);
-      draw();
-    }
+    await drafts.whileSending(to, async () => {
+      setDraft(to, '');
+      try {
+        await onSend(to, text);
+      } catch (reason) {
+        const since = drafts.get(to).text;
+        problems.set(to, `Not sent: ${explain(reason, 'something went wrong. Try again.')}`);
+        setDraft(to, since ? `${text}\n\n${since}` : text);
+      }
+    });
   }
 
   input.addEventListener('input', () => {
     typedAt = performance.now();
-    if (input.value) drafts.set(id, input.value);
-    else drafts.delete(id);
+    drafts.set(id, { text: input.value });
     problems.delete(id);
     draw();
   });
@@ -105,15 +111,15 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     isBusy: () => dictation.active || (document.activeElement === input && (input.value !== '' || performance.now() - typedAt < 1500)),
     forget(agentId) {
       dictation.cancel(agentId);
-      drafts.delete(agentId);
+      drafts.forget(agentId);
       problems.delete(agentId);
     },
     setAgent(agentId) {
       dictation.leave();
       commands.leave();
       id = agentId;
-      input.value = drafts.get(agentId) ?? '';
-      draw();
+      show();
+      drafts.load(agentId);
     },
     /** elsewhere: the Claude app is busy with this chat, so nothing can be sent or stopped from here. */
     setStatus(status, elsewhere) {

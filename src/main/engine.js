@@ -195,6 +195,7 @@ export class Engine extends EventEmitter {
     if (agent.leaving) throw new Error('This chat is being deleted.');
     if (agent.unnamed) this.#nameAfter(agent, message);
     this.#put(agent, { id: randomUUID(), kind: 'user', text: message, at: Date.now() });
+    this.#sentDraft(agent, message);
     clearTimeout(agent.idleTimer);
     agent.live ??= this.#start(agent);
     agent.live.input.push(message);
@@ -240,6 +241,20 @@ export class Engine extends EventEmitter {
     }, STOP_PATIENCE);
     live.forceTimer = force;
     await live.query.interrupt().catch(() => {});
+  }
+
+  /** What was written in this chat and not sent yet. */
+  draft = (id) => this.#get(id).draft;
+
+  saveDraft(id, text) {
+    this.#get(id).draft = { text, pictures: [] };
+    this.#saves.saveAgents(this.#saved);
+  }
+
+  /** Clears what has just been sent. Anything written since then stays. */
+  #sentDraft(agent, message) {
+    if (agent.draft.text.trim() === message) agent.draft = { ...agent.draft, text: '' };
+    this.#saves.saveAgents(this.#saved);
   }
 
   respond(id, pendingId, response) {
@@ -607,6 +622,7 @@ export class Engine extends EventEmitter {
       loaded: false, // an imported chat has been read in full
       readAt: 0, // what changedAt was when the chat was last read
       changedAt: 0, // when the saved chat last changed
+      draft: { text: '', pictures: [] },
       ...saved,
     };
   }
@@ -640,6 +656,7 @@ export class Engine extends EventEmitter {
       oldTitle: saved.oldTitle ?? '',
       // Everything up to then is already in the transcript. An imported one has none until it is read.
       syncedAt: saved.imported ? 0 : (saved.syncedAt ?? saved.updatedAt ?? 0),
+      draft: { text: saved.draft?.text ?? '', pictures: [] },
     });
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
@@ -679,6 +696,7 @@ export class Engine extends EventEmitter {
       oldTitle: agent.oldTitle,
       syncedAt: agent.syncedAt,
       state: agent.state,
+      ...(agent.draft.text && { draft: agent.draft }),
     }));
 
   #view(agent) {
