@@ -49,10 +49,11 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const asks = h('div', { class: 'asks', hidden: true });
   const composer = createComposer({
     bridge,
+    viewer,
     blocked,
-    onSend(id, text) {
+    onSend(id, text, pictures) {
       if (id === current) transcript.toLatest();
-      return bridge.send(id, text);
+      return bridge.send(id, text, pictures);
     },
     onStop: (id) => bridge.interrupt(id),
   });
@@ -75,6 +76,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     title: 'Drag to resize',
   });
   const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, composer.el, tools, viewer.el);
+  composer.takeDrops(el);
 
   let current = null;
   let returnTo = null;

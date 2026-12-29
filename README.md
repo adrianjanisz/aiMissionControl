@@ -25,6 +25,12 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
 - **Delete chat** moves the chat, Claude's memory of it and the folder the app made to the Recycle Bin. A folder you chose yourself is never deleted.
 
+## Pictures
+
+Paste a screenshot into the message box (Ctrl+V), drop pictures on the chat, or press the picture button. PNG, JPEG, GIF and WebP, up to 20 in one message. Large ones are made smaller first, to what Claude can see.
+
+The chat shows the pictures you sent and the ones Claude looked at. Click one to see it large, and use the arrow keys for the next.
+
 ## Together with the Claude app
 
 Your Claude Code chats are on the map too, whether they started in the Claude app, a terminal or VS Code. They are the same chats, not copies: go on in either place and the other one has it.
