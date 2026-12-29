@@ -18,7 +18,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Chats that work in the same folder share a place in space: the oldest in the middle, the others circling it.
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/AI Mission Control`.
 - **New agent** only asks for settings, then opens an empty chat. Leave the name blank and your first message names the agent and its new folder.
-- Agents ask before they change files or run commands, unless you switch that agent to "Edit files freely".
+- Agents ask before they change files or run commands. "Edit files freely" stops the questions about files. "Auto" stops them for commands too: Claude checks each one for risks and only asks when it is not sure. Some older models do not have it.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
 - Closing the window while agents are working keeps them running in the tray.
 - Chats are saved in `%APPDATA%/AI Mission Control` and carry on after a restart.

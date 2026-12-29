@@ -37,7 +37,7 @@ interface Agent {
   elsewhere: '' | 'busy' | 'waiting'; // the Claude app has it in use, so nothing can be sent or stopped from here.
                            // status is then 'working' or 'needs', with pending null
   canOpen: boolean;        // there is a saved chat, so openInClaude can work
-  mode: 'default' | 'acceptEdits' | 'plan';
+  mode: 'default' | 'acceptEdits' | 'auto' | 'plan'; // auto: Claude Code judges each step itself and only asks when unsure
   model: string;           // a Model.value. '' means the account default
   effort: Effort;          // always a level, also while the model has none to choose from
   createdAt: number;       // ms
@@ -100,7 +100,7 @@ respond(id, pendingId, response): Promise<void>
   // permission: { allow: true, always?: boolean } | { allow: false, message?: string }
   // question:   { answers: Record<questionText, string> }   multi-select answers joined with ', '
 rename(id, name): Promise<void>
-setMode(id, mode): Promise<void>
+setMode(id, mode): Promise<void>     // from the next step on. Rejects when the model has no auto
 models(): Promise<Model[]>           // only the default until the user is signed in; ask again on { type: 'models' }
 setModel(id, model): Promise<void>   // from the next reply on. Without the current effort level it gets the next lower one
 setEffort(id, effort): Promise<void> // from the next reply on

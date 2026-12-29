@@ -325,6 +325,24 @@ test('the model and effort can change mid-chat and are kept', async () => {
   again.engine.shutdown();
 });
 
+test('auto is passed on, and says so when the model does not have it', async () => {
+  const { engine, runs } = setup();
+  const { id } = await engine.create({ prompt: 'Go', mode: 'auto' });
+  assert.equal(runs[0].options.permissionMode, 'auto');
+  const notes = () => engine.transcript(id).filter((item) => item.kind === 'notice').map((item) => item.text);
+  runs[0].say({ type: 'system', subtype: 'init', permissionMode: 'auto' });
+  await tick();
+  assert.deepEqual([engine.list()[0].mode, notes()], ['auto', []]);
+  runs[0].say({ type: 'system', subtype: 'init', permissionMode: 'default' });
+  runs[0].say({ type: 'system', subtype: 'init', permissionMode: 'default' });
+  await tick();
+  assert.deepEqual([engine.list()[0].mode, notes()], ['default', ['Auto does not work with this model. It asks you first.']]);
+  runs[0].refuse = 'Cannot set permission mode to auto: auto mode unavailable for this model';
+  await assert.rejects(engine.setMode(id, 'auto'), /^Error: Auto does not work with this model\.$/);
+  assert.equal(engine.list()[0].mode, 'default');
+  engine.shutdown();
+});
+
 test('effort is medium until somebody chooses', async () => {
   const { engine, runs } = setup();
   await engine.create({ prompt: 'Go' });

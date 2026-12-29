@@ -8,7 +8,7 @@ import { clip, describeTool, requestDetail, resultText } from './describe.js';
 import { itemsFromRows, lastTime, rowsAfter } from './history.js';
 import { nameFromPrompt } from './naming.js';
 
-export const MODES = ['default', 'acceptEdits', 'plan'];
+export const MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 
 // Until Claude has said which models the account has.
 const ONLY_DEFAULT = [{ value: '', name: 'Default', description: 'Your account’s usual model', efforts: EFFORTS, older: false }];
@@ -22,6 +22,8 @@ const ELSEWHERE = {
   busy: ['working', 'In the Claude app'],
   waiting: ['needs', 'In the Claude app'],
 };
+
+const NO_AUTO = 'Auto does not work with this model.';
 
 const SIGNED_OUT = ['authentication_failed', 'oauth_org_not_allowed'];
 
@@ -238,7 +240,9 @@ export class Engine extends EventEmitter {
   async setMode(id, mode) {
     const agent = this.#get(id);
     if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
-    const result = await agent.live?.query.setPermissionMode(mode);
+    const result = await agent.live?.query.setPermissionMode(mode).catch((error) => {
+      throw /for this model/.test(error.message) ? new Error(NO_AUTO) : error;
+    });
     agent.mode = MODES.includes(result?.mode) ? result.mode : mode;
     this.#changed(agent);
   }
@@ -867,7 +871,11 @@ export class Engine extends EventEmitter {
   }
 
   #receiveSystem(agent, message) {
-    if (message.permissionMode && MODES.includes(message.permissionMode)) this.#set(agent, { mode: message.permissionMode });
+    if (message.permissionMode && MODES.includes(message.permissionMode)) {
+      const refused = message.subtype === 'init' && agent.mode === 'auto' && message.permissionMode !== 'auto';
+      this.#set(agent, { mode: message.permissionMode });
+      if (refused) this.#note(agent, 'info', `${NO_AUTO} It asks you first.`);
+    }
     if (message.subtype === 'status' && message.status === 'compacting') this.#set(agent, { activity: 'Tidying its memory' });
     if (message.ambient || message.skip_transcript) return;
     if (message.subtype === 'task_started' && (message.task_type === 'local_agent' || message.subagent_type)) {

@@ -20,6 +20,11 @@ export const MODES = [
     about: 'It edits files in its folder without asking. It still asks before running commands.',
   },
   {
+    value: 'auto',
+    label: 'Auto',
+    about: 'It edits files and runs commands by itself. Claude checks them for risks first, and asks you when it is not sure.',
+  },
+  {
     value: 'plan',
     label: 'Plan only',
     about: 'It reads and writes up a plan. It does not change anything.',

@@ -26,7 +26,7 @@ export function fakeClaude() {
     })();
     return Object.assign(generator, {
       interrupt: async () => { run.interrupted++; },
-      setPermissionMode: async (mode) => ({ mode }),
+      setPermissionMode: async (mode) => { if (run.refuse) throw new Error(run.refuse); return { mode }; },
       setModel: async (model) => void run.models.push(model),
       applyFlagSettings: async ({ effortLevel }) => void run.efforts.push(effortLevel),
       close: () => { run.closed = true; ended = true; wake(); },
