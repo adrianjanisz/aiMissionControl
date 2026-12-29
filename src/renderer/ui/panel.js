@@ -6,6 +6,7 @@ import { createHelpers } from './helpers.js';
 import { createModelPicker } from './model.js';
 import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
+import { createSearch } from './search.js';
 import { createTranscript } from './transcript.js';
 import { MODES, baseName, statusWord, stillRuns } from './words.js';
 
@@ -48,7 +49,9 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const viewer = createViewer();
   const transcript = createTranscript(createPictures({ viewer, owner: () => current, items: () => store.items(current) }), {
     loadOlder: () => store.loadOlder(current),
+    onDraw: (redrawn) => search.drawn(redrawn),
   });
+  const search = createSearch({ store, transcript, onClose: () => composer.input.focus({ preventScroll: true }) });
   const asks = h('div', { class: 'asks', hidden: true });
   const composer = createComposer({
     bridge,
@@ -88,7 +91,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     'aria-label': 'Panel width',
     title: 'Drag to resize',
   });
-  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, transcript.el, asks, helpers.strip, composer.el, tools, viewer.el);
+  const el = h('aside', { class: 'panel', 'aria-label': 'Agent' }, edge, header, search.el, transcript.el, asks, helpers.strip, composer.el, tools, viewer.el);
   composer.takeDrops(el);
 
   let current = null;
@@ -216,11 +219,18 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     const rename = button({ class: 'menu-item', onclick: startRename }, 'Rename', h('span', { class: 'key' }, 'F2'));
     const remove = button({ class: 'menu-item danger', onclick: confirmDelete }, 'Delete chat');
     const hide = button({ class: 'menu-item', title: 'The chat itself stays. You can bring it back from the title bar.', onclick: hideIt }, 'Hide from map');
-    menu.replaceChildren(rename, hide, remove);
+    const find = button({ class: 'menu-item', onclick: startSearch }, 'Search in chat', h('span', { class: 'key' }, 'Ctrl+F'));
+    menu.replaceChildren(find, rename, hide, remove);
     menu.hidden = false;
     more.setAttribute('aria-expanded', 'true');
     if (deletions.has(current)) confirmDelete();
-    else rename.focus();
+    else find.focus();
+  }
+
+  function startSearch() {
+    closeMenu(false);
+    helpers.back(); // it is the conversation that is searched
+    search.open(current);
   }
 
   function hideIt() {
@@ -387,6 +397,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   }
 
   function open(id) {
+    search.close(false);
     const wasOpen = current !== null;
     if (!wasOpen) returnTo = document.activeElement;
     endRename(false);
@@ -415,6 +426,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   function shut() {
     if (current === null) return;
     const hadFocus = el.contains(document.activeElement) || document.activeElement === document.body;
+    search.close(false);
     endRename(false);
     closeMenu(false);
     picker.close(false);
@@ -447,11 +459,15 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
       drawHeader();
       drawRequest();
       seen(false);
+    } else if (change.type === 'helper') {
+      if (store.helper) search.close(false); // its steps lie over the conversation
     } else if (change.type === 'items') {
       transcript.show(store.items(current), { more: store.hasOlder(current) });
       sayIfEmpty();
+      search.reloaded();
     } else if (change.type === 'older') {
       transcript.prepend(change.items, { more: store.hasOlder(current) });
+      search.grown();
     } else if ((change.type === 'item' || change.type === 'delta') && store.isLoaded(current)) {
       transcript.put(change.item);
     }
@@ -462,6 +478,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   return {
     el,
     rename: () => current !== null && startRename(),
+    search: () => current !== null && startSearch(),
     /** One step back inside the panel. False when there is nothing left to close but the panel itself. */
     back() {
       if (picker.close() || closeMenu()) return true;
@@ -469,7 +486,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
         endRename(false);
         return true;
       }
-      return helpers.back();
+      return search.close() || helpers.back();
     },
   };
 }

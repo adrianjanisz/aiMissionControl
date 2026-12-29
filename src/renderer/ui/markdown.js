@@ -121,6 +121,39 @@ function render(token) {
   return [...piece.childNodes];
 }
 
+function inlineText(tokens) {
+  let text = '';
+  for (const token of tokens) {
+    if (token.type === 'br') text += ' ';
+    else if (token.type === 'image') text += token.text || 'Picture';
+    else if (token.type === 'html') text += PLAIN_TAG.test(token.text.trim()) || token.text.startsWith('<!--') ? ' '.repeat(/^<br/i.test(token.text)) : token.text;
+    else if (token.type !== 'checkbox') text += token.tokens ? inlineText(token.tokens) : (token.text ?? '');
+  }
+  return text;
+}
+
+function blockTexts(tokens, into) {
+  for (const token of tokens) {
+    if (token.type === 'code') into.push(token.text);
+    else if (token.type === 'list') for (const item of token.items) blockTexts(item.tokens, into);
+    else if (token.type === 'blockquote') blockTexts(token.tokens, into);
+    else if (token.type === 'table') for (const cell of [token.header, ...token.rows].flat()) into.push(inlineText(cell.tokens));
+    else if (token.type === 'html') into.push(inlineText([token]));
+    else if (token.tokens) into.push(inlineText(token.tokens));
+    else if (token.type === 'text') into.push(token.text);
+  }
+  return into;
+}
+
+/** The words of a message as they look on the page: one string for every paragraph, point, cell or block of code. */
+export function textBlocks(text) {
+  try {
+    return blockTexts(markdown.lexer(text), []);
+  } catch {
+    return [text];
+  }
+}
+
 /** A message body. update() keeps every paragraph that has not changed, so streaming only touches the end. */
 export function createMarkdown() {
   const el = h('div', { class: 'md' });

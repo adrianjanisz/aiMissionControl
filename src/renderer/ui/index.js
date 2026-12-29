@@ -189,6 +189,9 @@ export function createUI({ root, store, bridge }) {
     } else if (command && event.key === 'Tab') {
       event.preventDefault();
       if (!form.isOpen) step(event.shiftKey ? -1 : 1);
+    } else if (command && !event.shiftKey && event.key.toLowerCase() === 'f' && !form.isOpen && store.selected !== null) {
+      event.preventDefault();
+      panel.search();
     } else if (event.key === 'F2' && !form.isOpen && store.selected !== null) {
       event.preventDefault();
       panel.rename();

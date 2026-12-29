@@ -24,14 +24,20 @@ function createStep(pictures) {
     if (cut) more.textContent = `Show all ${item.output.length.toLocaleString()} characters`;
   }
 
-  more.addEventListener('click', () => {
+  function showAll() {
     whole = true;
     showOutput(shown);
+  }
+
+  more.addEventListener('click', () => {
+    showAll();
     output.focus();
   });
 
   return {
     el,
+    showAll,
+    parts: () => [title, detail, output].filter((part) => !part.hidden),
     update(item) {
       if (item === shown) return;
       shown = item;
@@ -91,5 +97,14 @@ export function createToolRun(block, pictures) {
     update();
   });
   update();
-  return { el, update };
+  return {
+    el,
+    update,
+    parts: (id) => steps.get(id)?.parts(),
+    reveal(id) {
+      block.open = true;
+      update();
+      steps.get(id).showAll();
+    },
+  };
 }

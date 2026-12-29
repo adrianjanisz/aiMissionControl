@@ -20,7 +20,7 @@ function createUserMessage(block, pictures) {
     if (item.at) text.title = new Date(item.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   };
   update();
-  return { el, update };
+  return { el, update, parts: () => [text] };
 }
 
 function createReply(block) {
@@ -32,7 +32,7 @@ function createReply(block) {
     else body.finish(item.text);
   };
   update();
-  return { el, update };
+  return { el, update, parts: () => [body.el] };
 }
 
 function createNotice(block) {
@@ -49,14 +49,16 @@ function createNotice(block) {
   return { el, update };
 }
 
+// A view: el, update(), parts(id): the elements with the words of that item, and reveal(id) when it can be folded away.
 const VIEWS = { user: createUserMessage, assistant: createReply, tool: createToolRun, notice: createNotice };
 const isBlank = (item) => item.kind === 'assistant' && !item.text.trim();
 
 /**
  * pictures: see createPictures in pictures.js
  * loadOlder() puts what was said before in front with prepend(), and resolves with whether there can be more
+ * onDraw(redrawn) is called when something else can be in view
  */
-export function createTranscript(pictures, { loadOlder = async () => false } = {}) {
+export function createTranscript(pictures, { loadOlder = async () => false, onDraw = () => {} } = {}) {
   const list = h('div', { class: 'talk-list' });
   const top = createTop({ retry: () => askOlder() });
   const message = h('div', { class: 'talk-message', hidden: true });
@@ -71,7 +73,9 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
   let blockOf = new Map(); // item id -> block
   let first = 0; // blocks[first..last) are on the page
   let last = 0;
+  let apart = false; // what comes after `last` is left off the page: something far above it is being looked at
   let stuck = true;
+  let held = false; // something was looked up, so the end is not followed until the reader moves
   let lastTop = 0;
   let frame = 0;
   let doing = null;
@@ -85,6 +89,8 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
   }
 
   const gap = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
+  const canStick = () => !apart && !held;
+  const drawJump = () => (jump.hidden = stuck || (gap() < 80 && !apart));
 
   function place(item) {
     const end = blocks.at(-1);
@@ -106,6 +112,25 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
       piece.append(block.view.el);
     }
     return piece;
+  }
+
+  /** Puts blocks[from..to) on the page in place of what is there. */
+  function redraw(from, to) {
+    for (const block of blocks.slice(first, last)) block.view = null;
+    list.replaceChildren(draw(from, to));
+    first = from;
+    last = to;
+    apart = last < blocks.length;
+    drawTop();
+    drawTail();
+  }
+
+  function drawNewer() {
+    const to = Math.min(blocks.length, last + CHUNK);
+    list.append(draw(last, to));
+    last = to;
+    apart = last < blocks.length;
+    drawTail();
   }
 
   function drawOlder() {
@@ -170,12 +195,13 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
     frame = 0;
     for (const block of dirty) block.view?.update();
     dirty.clear();
-    if (last < blocks.length) {
+    if (last < blocks.length && !apart) {
       list.append(draw(last, blocks.length));
       last = blocks.length;
     }
     trim();
     drawTail();
+    onDraw(true);
   }
 
   function queue() {
@@ -187,7 +213,7 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
     const items = blocks.at(-1)?.items;
     const end = items && [...items.values()].at(-1);
     const busy = end?.status === 'running' || end?.streaming;
-    tail.hidden = doing === null || Boolean(busy);
+    tail.hidden = doing === null || Boolean(busy) || apart;
     if (doing !== null) setText(activity, doing);
   }
 
@@ -196,12 +222,14 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
     () => {
       const at = scroller.scrollTop;
       const left = gap();
-      if (left <= 2) stuck = true;
+      if (left <= 2) stuck = canStick();
       else if (at < lastTop) stuck = false;
-      else if (left < 24) stuck = true;
+      else if (left < 24) stuck = canStick();
       lastTop = at;
       reachUp();
-      jump.hidden = stuck || left < 80;
+      if (apart && left < 600) drawNewer();
+      drawJump();
+      onDraw(false);
     },
     { passive: true },
   );
@@ -213,12 +241,15 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
     },
     { passive: true },
   );
+  for (const type of ['wheel', 'pointerdown', 'keydown']) scroller.addEventListener(type, () => (held = false), { passive: true });
 
   const sizes = new ResizeObserver(() => {
     if (stuck) pin();
-    else if (gap() <= 2) stuck = true;
-    jump.hidden = stuck || gap() < 80;
+    else if (gap() <= 2) stuck = canStick();
     reachUp();
+    if (apart && gap() < 600) drawNewer();
+    drawJump();
+    onDraw(false);
   });
   sizes.observe(scroller);
   sizes.observe(inner);
@@ -227,6 +258,8 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
   list.addEventListener('click', (event) => event.target.closest('.run-head, .step-more') && (stuck = false), true);
 
   function toLatest() {
+    if (apart) redraw(Math.max(0, blocks.length - CHUNK), blocks.length);
+    held = false;
     stuck = true;
     pin();
     jump.hidden = true;
@@ -254,12 +287,9 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
       blocks = [];
       blockOf = new Map();
       for (const item of items) if (!isBlank(item)) place(item);
-      last = blocks.length;
-      first = Math.max(0, last - CHUNK);
-      list.replaceChildren(draw(first, last));
+      first = last = 0;
+      redraw(Math.max(0, blocks.length - CHUNK), blocks.length);
       message.hidden = true;
-      drawTop();
-      drawTail();
       toLatest();
       reachUp();
     },
@@ -284,6 +314,72 @@ export function createTranscript(pictures, { loadOlder = async () => false } = {
       blocks = [...blocks, ...here];
       drawTop();
       reachUp();
+    },
+
+    /** Whether the page stays at something that was looked up. It does until the reader moves on. */
+    get isHeld() {
+      return held;
+    },
+    letGo: () => (held = false),
+
+    /** Runs a change to what is above the conversation. What is being read stays where it is on the screen. */
+    steady(change) {
+      const before = scroller.getBoundingClientRect().top;
+      change();
+      if (!stuck) scroller.scrollTop += scroller.getBoundingClientRect().top - before;
+    },
+
+    /** The items in view and up to `margin` px around it: [{ item, parts }]. parts is null for a step that is folded away. */
+    inView(margin = 0) {
+      const box = scroller.getBoundingClientRect();
+      const rect = (n) => blocks[n].view.el.getBoundingClientRect();
+      let low = first;
+      let high = last;
+      while (low < high) {
+        const middle = (low + high) >> 1;
+        if (rect(middle).bottom < box.top - margin) low = middle + 1;
+        else high = middle;
+      }
+      const seen = [];
+      for (let n = low; n < last && rect(n).top <= box.bottom + margin; n++) {
+        const { items, view } = blocks[n];
+        for (const item of items.values()) seen.push({ item, parts: view.parts?.(item.id) ?? null });
+      }
+      return seen;
+    },
+
+    /** Makes sure an item can be seen, wherever it is, and holds the page there. Its parts, or null when it is gone. */
+    reveal(id) {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        flush();
+      }
+      const block = blockOf.get(id);
+      const at = blocks.indexOf(block);
+      if (at < 0) return null;
+      held = true;
+      stuck = false;
+      if (at < first || at >= last) redraw(Math.max(0, at - CHUNK / 2), Math.min(blocks.length, at + CHUNK / 2));
+      block.view.reveal?.(id);
+      return block.view.parts?.(id) ?? null;
+    },
+
+    /** Scrolls to a range of text, also inside a box that scrolls by itself. */
+    bring(range) {
+      for (let box = range.startContainer.parentElement; box && box !== scroller; box = box.parentElement) {
+        if (box.scrollHeight <= box.clientHeight && box.scrollWidth <= box.clientWidth) continue;
+        const { overflowX, overflowY } = getComputedStyle(box);
+        const at = range.getBoundingClientRect();
+        const edge = box.getBoundingClientRect();
+        if (overflowY === 'auto' && (at.top < edge.top || at.bottom > edge.bottom)) box.scrollTop += at.top - edge.top - box.clientHeight / 2;
+        if (overflowX === 'auto' && (at.left < edge.left || at.right > edge.right)) box.scrollLeft += at.left - edge.left - box.clientWidth / 2;
+      }
+      const at = range.getBoundingClientRect();
+      const edge = scroller.getBoundingClientRect();
+      if (at.top < edge.top + 32 || at.bottom > edge.bottom - 72) scroller.scrollTop += at.top - edge.top - scroller.clientHeight * 0.4;
+      if (gap() <= 2) scroller.scrollTop -= 3; // right at the end the browser itself would follow what is added
+      lastTop = scroller.scrollTop;
+      drawJump();
     },
 
     /** One line in place of the conversation, with an optional button. */

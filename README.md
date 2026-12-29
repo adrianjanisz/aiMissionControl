@@ -21,6 +21,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Permissions are the same as in the Claude app. **Auto** runs what it judges lower-risk and rarely asks, **Manual** asks before edits and most commands, **Accept edits** changes files without asking, and **Plan** makes a plan first. Some older models do not have Auto.
 - When a plan is ready you read it, then start it or say what should change. It goes on with the permissions the chat had before Plan, or with **Auto** if it began there. You can pick others right there.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
+- **Ctrl+F** searches the open chat: what you wrote, what Claude wrote, and the steps it took with their output. Enter goes to the next place, Shift+Enter to the one before.
 - Closing the window while agents are working keeps them running in the tray. That includes helpers and commands Claude left running in the background: the chat stays open until they are done, and then Claude tells you how it went.
 - **Stop** ends what Claude is doing right now. What runs in the background goes on.
 - Helpers and background commands are listed above the message box. Click one to see what it has done so far, or stop just that one.
