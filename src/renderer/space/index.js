@@ -87,6 +87,7 @@ export function createSpace({ container, onSelect, onCore }) {
   let last = 0;
   let lost = false;
   let disposed = false;
+  let blank = false;        // a new size has wiped the picture
   let width = 1, height = 1;
   let density = 1;
 
@@ -133,7 +134,12 @@ export function createSpace({ container, onSelect, onCore }) {
   }
   const fitList = [];
 
-  const observer = new ResizeObserver(() => { if (!lost) resize(); });
+  const observer = new ResizeObserver(() => {
+    if (lost) return;
+    quality.forget();
+    resize();
+    blank = true;
+  });
 
   /* ---------- Agents ---------- */
 
@@ -431,6 +437,8 @@ export function createSpace({ container, onSelect, onCore }) {
     const real = last ? (now - last) / 1000 : 1 / 60;
     last = now;
     if (quality.tick(real) || window.devicePixelRatio !== density) resize();
+    if (quality.looking && !blank) return; // the last picture stays up for a few frames
+    blank = false;
     const dt = Math.min(real, 0.05);
     time += dt;
     intro = Math.min(1, intro + dt / 1.2);

@@ -1,4 +1,5 @@
-// Keeps the frame rate up by giving the expensive ray pass fewer pixels when frames take too long.
+// Keeps every frame on time by drawing with fewer pixels when the graphics card cannot keep up. On time means at the
+// display's own rate, which is measured, not assumed: it can be anything, and a window can move to another monitor.
 
 /** Best first. ratio caps the pixel ratio; rays is the ray pass's share of it. */
 const LEVELS = [
@@ -11,48 +12,132 @@ const LEVELS = [
   { ratio: 0.75, rays: 0.36, steps: 56, stride: 0.22, samples: 0 },
 ];
 
-const SLOW = 1 / 48;
-const FAST = 1 / 57;
+const LATE = 1.1;       // times the display's own interval. More than that, on average, is too slow
+const ON_TIME = 1.06;   // less than that is as smooth as this display gets
+const LOOK = 12;        // frames it takes to see how fast the display is, the first few still held up by old work
+const SETTLE = 4;
+const HELPED = 0.93;    // two levels down have to shorten a frame at least to this, or the picture is not the problem
+const PATIENCE = 12;    // seconds on time before a better level gets a try. Longer after each try that failed
+const MOST_PATIENCE = 1800;
+const OFTEN = 66;       // times a second the hole is redone, at least
 
 export class Quality {
   constructor() {
     this.level = 0;
-    this.mean = 1 / 60;
-    this.warmup = 90; // frames to ignore: shaders compile and textures load at the start
-    this.slowFor = 0;
-    this.fastFor = 0;
-    this.patience = 12; // seconds of smooth frames before trying a better level
+    this.interval = 1 / 60; // of the display, in seconds
+    this.warmup = 2;        // seconds to ignore: shaders compile and textures load at the start
+    this.sinceLook = 0;
+    this.forget();
+    this.reset();
+    this.look();
   }
 
   get settings() {
     return LEVELS[this.level];
   }
 
+  /** How many frames the hole may take to be redrawn: one on a 60 Hz display, two on 144 Hz. */
+  get parts() {
+    return Math.max(1, Math.floor(1 / this.interval / OFTEN));
+  }
+
+  /** While true nothing should be drawn: frames then come as fast as the display goes, whatever the card can do. */
+  get looking() {
+    return this.gaps !== null;
+  }
+
+  look() {
+    this.gaps = [];
+  }
+
+  /** Another size or another display: what was learned no longer counts. */
+  forget() {
+    this.patience = PATIENCE;
+    this.rest = 0;     // seconds for which slow frames are accepted, because fewer pixels did not help
+    this.began = null; // the level and the time per frame before it started to step down
+  }
+
+  reset() {
+    this.mean = this.interval;
+    this.lateFor = 0;
+    this.goodFor = 0;
+    this.early = 0;
+  }
+
   /** Call once a frame with the real time since the last one. Returns true when the settings changed. */
   tick(dt) {
     if (dt > 0.25) return false; // back from a pause, not a slow frame
+    if (this.looking) return this.measure(dt);
+    this.sinceLook += dt;
+    this.rest = Math.max(0, this.rest - dt);
     if (this.warmup > 0) {
-      this.warmup--;
+      this.warmup -= dt;
+      return false;
+    }
+    // Quicker than this display is known to go: it must be another one.
+    this.early = dt < this.interval * 0.9 ? this.early + 1 : 0;
+    if (this.early > 5) {
+      this.look();
       return false;
     }
     this.mean += (dt - this.mean) * 0.06;
-    this.slowFor = this.mean > SLOW ? this.slowFor + dt : 0;
-    this.fastFor = this.mean < FAST ? this.fastFor + dt : 0;
-    if (this.slowFor > 0.7 && this.level < LEVELS.length - 1) {
-      // A better level that did not hold: wait longer before the next try.
-      this.patience = Math.min(this.patience * 1.6, 600);
-      return this.change(this.level + (this.mean > SLOW * 2 && this.level < LEVELS.length - 2 ? 2 : 1));
+    const late = this.mean / this.interval;
+    if (late > LATE) {
+      this.lateFor += dt;
+      this.goodFor = 0;
+    } else {
+      this.lateFor = 0;
+      if (late < ON_TIME) this.goodFor += dt;
     }
-    if (this.fastFor > this.patience && this.level > 0) return this.change(this.level - 1);
+    if (this.lateFor > (late > 1.3 ? 0.7 : 3) && this.rest === 0) {
+      // Before giving anything up, make sure that it is not just a slower display.
+      if (this.sinceLook < 10) return this.stepDown();
+      this.look();
+    } else if (this.goodFor > this.patience && this.level > 0) {
+      this.began = null;
+      return this.change(this.level - 1);
+    }
     return false;
+  }
+
+  /** Collects the time between frames in which nothing was drawn. */
+  measure(dt) {
+    this.gaps.push(dt);
+    if (this.gaps.length < LOOK) return false;
+    const interval = this.gaps.slice(SETTLE).sort((a, b) => a - b)[2]; // a hiccup makes a gap longer, never shorter
+    this.gaps = null;
+    this.sinceLook = 0;
+    if (Math.abs(interval / this.interval - 1) < 0.08) return this.lateFor > 0 && this.stepDown();
+    this.interval = interval;
+    this.forget();
+    this.reset();
+    return false;
+  }
+
+  stepDown() {
+    const { mean, began, level } = this;
+    if (began && level - began.level >= 2 && mean > began.mean * HELPED) {
+      // Something else holds the frames up, so the picture may as well look its best.
+      this.rest = this.patience;
+      this.patience = Math.min(this.patience * 3, MOST_PATIENCE);
+      this.began = null;
+      return this.change(began.level);
+    }
+    if (level === LEVELS.length - 1) {
+      this.rest = this.patience;
+      return false;
+    }
+    if (!began) {
+      this.began = { level, mean };
+      this.patience = Math.min(this.patience * 3, MOST_PATIENCE);
+    }
+    return this.change(Math.min(level + (mean > this.interval * 2.2 ? 2 : 1), LEVELS.length - 1));
   }
 
   change(level) {
     this.level = level;
-    this.mean = 1 / 60;
-    this.slowFor = 0;
-    this.fastFor = 0;
-    this.warmup = 20;
+    this.warmup = 0.35;
+    this.reset();
     return true;
   }
 }
