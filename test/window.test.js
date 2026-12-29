@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { editMenu, linkMenu, webAddress } from '../src/main/context-menu.js';
+import { Notices } from '../src/main/notices.js';
 import { placeWindow, WindowState } from '../src/main/window-state.js';
 import { followZoom, mostZoom, STEPS, stepZoom, zoomKey } from '../src/main/zoom.js';
 
@@ -224,4 +225,130 @@ test('a link can be opened and its address copied, web links only', () => {
     assert.throws(() => webAddress(bad), bad);
     assert.throws(() => linkMenu(bad, act), bad);
   }
+});
+
+// ---- Its notifications ----
+
+/** Behaves like Windows 10: a new balloon first closes the old one, and a click closes without saying so. */
+class FakeTray extends EventEmitter {
+  up = null;
+  seen = [];
+  displayBalloon({ title }) {
+    const old = this.up;
+    this.up = title;
+    this.seen.push(title);
+    if (old) this.emit('balloon-closed');
+    this.emit('balloon-show');
+  }
+  removeBalloon() {
+    if (!this.up) return;
+    this.up = null;
+    this.emit('balloon-closed');
+  }
+  timeOut() {
+    this.up = null;
+    this.emit('balloon-closed');
+  }
+  click() {
+    this.up = null;
+    this.emit('balloon-click');
+  }
+}
+
+function notifications(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tray = new FakeTray();
+  const opened = [];
+  const notices = new Notices(tray, (id) => opened.push(id));
+  const wait = (ms) => t.mock.timers.tick(ms);
+  /** Says these all at once, and gives Windows the time to show the first. */
+  const say = (...all) => {
+    for (const [id, title] of all) notices.add({ id, title, content: '' });
+    wait(300);
+  };
+  const timeOut = () => {
+    tray.timeOut();
+    wait(300);
+  };
+  return { tray, opened, notices, say, wait, timeOut };
+}
+
+test('two that finish together are shown one after the other', (t) => {
+  const { tray, opened, say, timeOut } = notifications(t);
+  say(['a', 'A finished'], ['b', 'B finished']);
+  assert.deepEqual(tray.seen, ['A finished']);
+  timeOut();
+  assert.equal(tray.up, 'B finished');
+  tray.click();
+  assert.deepEqual(opened, ['b']);
+});
+
+test('a click opens the chat on screen, and the others have no need to call any more', (t) => {
+  const { tray, opened, say, wait } = notifications(t);
+  say(['a', 'A finished'], ['b', 'B finished']);
+  tray.click();
+  wait(60_000);
+  assert.deepEqual(opened, ['a']);
+  assert.equal(tray.up, null);
+});
+
+test('one chat never has two notifications', (t) => {
+  const { tray, say, timeOut } = notifications(t);
+  say(['a', 'A needs you'], ['b', 'B needs you'], ['b', 'B stopped']);
+  say(['a', 'A finished']);
+  assert.deepEqual(tray.seen, ['A needs you', 'A finished']);
+  timeOut();
+  assert.equal(tray.up, 'B stopped');
+  timeOut();
+  assert.deepEqual(tray.seen, ['A needs you', 'A finished', 'B stopped']);
+});
+
+test('a chat that keeps changing its mind is only heard once it has settled', (t) => {
+  const { tray, notices, say } = notifications(t);
+  notices.add({ id: 'a', title: 'A needs you', content: '' });
+  notices.drop('a');
+  notices.add({ id: 'a', title: 'A finished', content: '' });
+  notices.drop('a');
+  say(['a', 'A stopped']);
+  assert.deepEqual(tray.seen, ['A stopped']);
+});
+
+test('a notification goes when its chat goes on, and all of them when the user is back', (t) => {
+  const { tray, notices, say, wait } = notifications(t);
+  say(['a', 'A'], ['b', 'B'], ['c', 'C']);
+  notices.drop('b');
+  notices.drop('a');
+  wait(300);
+  assert.equal(tray.up, 'C');
+  notices.drop('c');
+  wait(300);
+  assert.equal(tray.up, null);
+  say(['a', 'A'], ['b', 'B']);
+  notices.clear();
+  wait(60_000);
+  assert.equal(tray.up, null);
+  assert.deepEqual(tray.seen, ['A', 'C', 'A']);
+});
+
+test('a click on an older one opens its chat only when it is clear which one that was', (t) => {
+  const { tray, opened, say, timeOut } = notifications(t);
+  say(['a', 'A finished']);
+  timeOut();
+  tray.click();
+  assert.deepEqual(opened, ['a']);
+  say(['a', 'A finished'], ['b', 'B finished']);
+  timeOut();
+  timeOut();
+  tray.click();
+  assert.deepEqual(opened, ['a', null]);
+});
+
+test('the next one comes even when Windows never says that the last one has gone', (t) => {
+  const { tray, say, wait } = notifications(t);
+  say(['a', 'A'], ['b', 'B']);
+  wait(29_000);
+  assert.equal(tray.up, 'A');
+  wait(1_000);
+  wait(300);
+  assert.equal(tray.up, 'B');
 });

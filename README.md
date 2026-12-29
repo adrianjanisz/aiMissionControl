@@ -21,6 +21,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Permissions are the same as in the Claude app. **Auto** runs what it judges lower-risk and rarely asks, **Manual** asks before edits and most commands, **Accept edits** changes files without asking, and **Plan** makes a plan first. Some older models do not have Auto.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
 - Closing the window while agents are working keeps them running in the tray.
+- While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.
 - The window opens where you left it, on the same monitor and at the same size.
 - Right-click a text field for Cut, Copy, Paste and spelling suggestions, or a link to copy its address.
 - Ctrl+plus and Ctrl+minus make the text and controls larger or smaller, and so does Ctrl with the mouse wheel over a chat. Ctrl+0 goes back to 100%.

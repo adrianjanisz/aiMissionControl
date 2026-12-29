@@ -14,6 +14,7 @@ import { folderSettings, makeFolder, renameEmptyFolder } from './folders.js';
 import { Limits } from './limits.js';
 import { adoptFolder, NAME, OLD_NAME } from './moving.js';
 import { Music, SONG_TYPES } from './music.js';
+import { Notices } from './notices.js';
 import { Pictures } from './pictures.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { askQuietly } from './quiet.js';
@@ -39,6 +40,7 @@ registerScheme();
 
 let win = null;
 let tray = null;
+let notices = null;
 let engine = null;
 let account = null;
 let limits = null;
@@ -61,6 +63,9 @@ function show(id) {
   win.focus();
   if (id) tell({ type: 'open', id });
 }
+
+/** Is the user looking at the window? A minimised one can still have the focus. */
+const isWatched = () => Boolean(win?.isFocused() && win.isVisible() && !win.isMinimized());
 
 // ---- Calls from the page ----
 
@@ -256,15 +261,18 @@ function startEngine() {
     options: claude,
   });
 
-  const last = new Map(engine.list().map((agent) => [agent.id, agent.status]));
+  const last = new Map(engine.list().map((agent) => [agent.id, agent]));
   engine.on('event', (event) => {
     tell(event);
+    if (event.type === 'removed') notices?.drop(event.id);
     if (event.type !== 'agent') return;
     const { id, name, status, activity, elsewhere } = event.agent;
     const before = last.get(id);
-    last.set(id, status);
-    if (before === 'working' && status !== 'working') limits.look();
-    if (status === before || elsewhere || win?.isFocused()) return; // the Claude app speaks for itself
+    last.set(id, event.agent);
+    if (status === before?.status) return;
+    if (before?.status === 'working') limits.look();
+    // The Claude app speaks for itself. An older notification about this chat is no longer true.
+    if (elsewhere || before?.elsewhere || isWatched() || status === 'working' || status === 'idle') return void notices?.drop(id);
     if (status === 'needs') callOver(id, `${name} needs you`, activity);
     if (status === 'done') callOver(id, `${name} finished`, 'Open it to see the result.');
     if (status === 'error') callOver(id, `${name} stopped`, 'Something went wrong.');
@@ -278,11 +286,9 @@ function startEngine() {
   account.check();
 }
 
-let calledFor = null;
 function callOver(id, title, content) {
-  calledFor = id;
   win?.flashFrame(true);
-  tray?.displayBalloon({ title, content, icon: icon('icon-256.png'), noSound: true });
+  notices?.add({ id, title, content, icon: icon('icon-256.png') });
 }
 
 // ---- Window ----
@@ -326,6 +332,7 @@ function createWindow() {
   followZoom(win, { state, overlay: TITLE_BAR, tell });
   win.on('focus', () => {
     win.flashFrame(false);
+    notices?.clear();
     following?.look();
     limits?.look();
   });
@@ -342,12 +349,11 @@ function createWindow() {
     if (quitting || !engine?.isBusy()) return;
     event.preventDefault();
     win.hide();
-    calledFor = null;
-    tray?.displayBalloon({
+    notices?.add({
+      id: null,
       title: 'Still running',
       content: 'Your agents are still working. Click the tray icon to come back.',
       icon: icon('icon-256.png'),
-      noSound: true,
     });
   });
   win.on('closed', () => {
@@ -367,7 +373,7 @@ function createTray() {
     ]),
   );
   tray.on('click', () => show());
-  tray.on('balloon-click', () => show(calledFor));
+  notices = new Notices(tray, show);
 }
 
 if (!app.requestSingleInstanceLock()) {

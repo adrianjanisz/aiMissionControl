@@ -12,6 +12,7 @@ src/main/       Node side: window, agent engine, saving to disk
   limits.js     How much of the Claude plan is used, and when to ask for it
   pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
   context-menu.js  What a right-click offers in text fields, on selected text and on links
+  notices.js    Notifications, one at a time, so a click opens the right chat
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
 src/preload.cjs The only door between the two sides (window.bridge)
