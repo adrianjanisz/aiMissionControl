@@ -1,0 +1,158 @@
+// What was said before Claude Code shortened ("compacted") a chat. The SDK only gives what came after, but the file
+// still has all of it. A file can be over 100 MB, so this remembers where each shortening is, and then takes apart one
+// stretch between two of them at a time. Everything is read in slices, so the window never waits for it.
+import { open, readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+const SLICE = 1024 * 1024; // bytes. Taking one apart takes a few ms
+const NEWLINE = 10;
+
+const BREAK = Buffer.from('"compact_boundary"');
+const SUMMARY = Buffer.from('"isCompactSummary":true');
+
+// The lines a conversation is made of. The others are Claude Code's own bookkeeping, and most of a file.
+const TALK = new Set(['user', 'assistant', 'system', 'attachment', 'progress', 'queue-operation', 'host-row']);
+
+export class ChatFiles {
+  #projects;
+  #messages;
+  #maps = new Map(); // chat id -> { file, size, breaks }: how far the file was read, and where it was shortened
+  #looking = new Map(); // chat id -> the look at its file that is going on
+
+  /**
+   * home      Claude Code's own folder, usually ~/.claude
+   * messages  (chat id, lines of its file) => the conversation in them, as getSessionMessages gives it
+   */
+  constructor({ home = '', messages }) {
+    this.#projects = path.join(home, 'projects');
+    this.#messages = messages;
+  }
+
+  /**
+   * The conversation that ends where `summary` begins: the id of the message Claude Code put in its place. It goes back
+   * to the summary before that one, which then comes first, or to the start of the chat.
+   */
+  async before(id, summary) {
+    try {
+      return await this.#stretch(id, summary);
+    } catch (error) {
+      if (!this.#maps.delete(id)) throw error;
+      return this.#stretch(id, summary); // the file was moved or written again, so look once more
+    }
+  }
+
+  async #stretch(id, summary) {
+    const map = await this.#look(id);
+    let at = map.breaks.findIndex((entry) => entry.summary === summary);
+    if (at < 0) throw new Error('The older messages are not in the file of this chat.');
+    let lines = [];
+    let rows = [];
+    let end = map.breaks[at].start;
+    // Going back to an earlier message can leave a stretch that does not begin with a summary. Then it goes on further up.
+    while (at >= 0 && !rows[0]?.isCompactSummary) {
+      at -= 1;
+      const { start, uuid } = at < 0 ? { start: 0, uuid: '' } : map.breaks[at];
+      const more = await readLines(map.file, start, end);
+      if (uuid && more[0]?.uuid !== uuid) throw new Error('The file of this chat has changed.');
+      lines = more.concat(lines);
+      rows = await this.#messages(id, lines);
+      end = start;
+    }
+    return rows;
+  }
+
+  /** The map of a chat's file, with whatever was added since the last time. */
+  #look(id) {
+    if (!this.#looking.has(id)) this.#looking.set(id, this.#survey(id).finally(() => this.#looking.delete(id)));
+    return this.#looking.get(id);
+  }
+
+  async #survey(id) {
+    let map = this.#maps.get(id);
+    const now = map && (await stat(map.file).catch(() => null));
+    if (!now || now.size < map.size) map = { file: await this.#find(id), size: 0, breaks: [] };
+    this.#maps.set(id, map);
+    await survey(map);
+    return map;
+  }
+
+  /** A chat moves to another folder when Claude goes on in one. */
+  async #find(id) {
+    let newest = null;
+    for (const project of await readdir(this.#projects).catch(() => [])) {
+      const file = path.join(this.#projects, project, `${id}.jsonl`);
+      const found = await stat(file).catch(() => null);
+      if (found && !(newest?.mtimeMs > found.mtimeMs)) newest = { file, mtimeMs: found.mtimeMs };
+    }
+    if (!newest) throw new Error('The file of this chat is gone.');
+    return newest.file;
+  }
+}
+
+/** Finds the places that matter in what is new in a file, without taking the rest apart. */
+async function survey(map) {
+  const { size } = await stat(map.file);
+  for await (const { data, start } of slices(map.file, map.size, size)) {
+    for (const from of linesWith(data, BREAK, SUMMARY)) {
+      const line = parse(data, from, data.indexOf(NEWLINE, from));
+      if (line?.isSidechain) continue;
+      if (line?.subtype === 'compact_boundary') map.breaks.push({ start: start + from, uuid: line.uuid, summary: '' });
+      else if (line?.isCompactSummary && map.breaks.length) map.breaks.at(-1).summary ||= line.uuid;
+    }
+    map.size = start + data.length;
+  }
+}
+
+/** Where the lines begin that have one of these texts in them, in order. */
+function linesWith(data, ...texts) {
+  const found = new Set();
+  for (const text of texts) {
+    for (let at = data.indexOf(text); at >= 0; at = data.indexOf(text, at + text.length)) found.add(data.lastIndexOf(NEWLINE, at) + 1);
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/** Whole lines, a slice at a time. A last line that is still being written is left for the next time. */
+async function* slices(file, from, to) {
+  const handle = await open(file, 'r');
+  try {
+    const piece = Buffer.allocUnsafe(Math.min(SLICE, to - from));
+    let rest = Buffer.alloc(0);
+    for (let at = from; at < to; ) {
+      const { bytesRead } = await handle.read(piece, 0, Math.min(piece.length, to - at), at);
+      if (!bytesRead) return;
+      const end = piece.lastIndexOf(NEWLINE, bytesRead - 1) + 1;
+      if (end) yield { data: Buffer.concat([rest, piece.subarray(0, end)]), start: at - rest.length };
+      rest = Buffer.concat([end ? Buffer.alloc(0) : rest, piece.subarray(end, bytesRead)]);
+      at += bytesRead;
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readLines(file, from, to) {
+  const lines = [];
+  for await (const { data } of slices(file, from, to)) {
+    for (let at = 0; at < data.length; ) {
+      const end = data.indexOf(NEWLINE, at) + 1;
+      const line = isTalk(data, at) && parse(data, at, end);
+      if (line) lines.push(line);
+      at = end;
+    }
+  }
+  return lines;
+}
+
+function isTalk(data, at) {
+  const type = /^\{"type":"([\w-]+)"/.exec(data.toString('latin1', at, at + 60))?.[1];
+  return !type || TALK.has(type);
+}
+
+function parse(data, from, to) {
+  try {
+    return JSON.parse(data.toString('utf8', from, to));
+  } catch {
+    return null; // a crash can leave half a line behind
+  }
+}

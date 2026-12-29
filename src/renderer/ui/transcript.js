@@ -1,6 +1,7 @@
 // The conversation. Only the newest part is on the page at first; older parts are added as you scroll up.
 import { button, h, icon, setText } from './dom.js';
 import { createMarkdown } from './markdown.js';
+import { createTop } from './older.js';
 import { createToolRun } from './toolrun.js';
 
 const CHUNK = 50;
@@ -51,13 +52,17 @@ function createNotice(block) {
 const VIEWS = { user: createUserMessage, assistant: createReply, tool: createToolRun, notice: createNotice };
 const isBlank = (item) => item.kind === 'assistant' && !item.text.trim();
 
-/** pictures: see createPictures in pictures.js */
-export function createTranscript(pictures) {
+/**
+ * pictures: see createPictures in pictures.js
+ * loadOlder() puts what was said before in front with prepend(), and resolves with whether there can be more
+ */
+export function createTranscript(pictures, { loadOlder = async () => false } = {}) {
   const list = h('div', { class: 'talk-list' });
+  const top = createTop({ retry: () => askOlder() });
   const message = h('div', { class: 'talk-message', hidden: true });
   const activity = h('span');
   const tail = h('div', { class: 'talk-tail', hidden: true }, icon('working'), activity);
-  const inner = h('div', { class: 'talk-inner' }, message, list, tail);
+  const inner = h('div', { class: 'talk-inner' }, message, top.el, list, tail);
   const scroller = h('div', { class: 'talk-scroll', role: 'region', 'aria-label': 'Conversation', tabindex: 0 }, inner);
   const jump = button({ class: 'talk-jump', hidden: true }, icon('down'), 'Jump to latest');
   const el = h('div', { class: 'talk' }, scroller, jump);
@@ -70,6 +75,8 @@ export function createTranscript(pictures) {
   let lastTop = 0;
   let frame = 0;
   let doing = null;
+  let older = false; // there can be more before blocks[0], which the page does not have yet
+  let asking = null;
   const dirty = new Set();
 
   function pin() {
@@ -109,9 +116,42 @@ export function createTranscript(pictures) {
     const before = scroller.scrollHeight;
     list.prepend(draw(from, first));
     first = from;
+    drawTop();
     scroller.scrollTop += scroller.scrollHeight - before;
     lastTop = scroller.scrollTop;
     requestAnimationFrame(() => (scroller.style.overflowAnchor = ''));
+  }
+
+  /** Brings in what is above: first what is only not drawn yet, then what was said before that. */
+  function reachUp() {
+    const near = (scroller.scrollTop < 600 && !stuck) || scroller.scrollHeight <= scroller.clientHeight;
+    if (!near || !blocks.length) return;
+    if (first > 0) drawOlder();
+    else if (older && !top.failed) askOlder();
+  }
+
+  async function askOlder() {
+    if (asking) return;
+    const run = (asking = Symbol('older'));
+    top.set('');
+    const slow = setTimeout(() => asking === run && top.set('loading'), 300);
+    try {
+      const more = await loadOlder();
+      if (asking === run) older = more;
+    } catch {
+      if (asking === run) top.set('failed');
+    }
+    clearTimeout(slow);
+    if (asking !== run) return; // another chat is on the page by now
+    asking = null;
+    reachUp();
+  }
+
+  function drawTop() {
+    const [item] = blocks[0]?.items.values() ?? [];
+    if (!item || older === null) top.set('none');
+    else if (older || first > 0) top.set('');
+    else top.set('start', item.at);
   }
 
   /** Drops the oldest part from the page again while the reader is at the end, so a long day stays light. */
@@ -123,6 +163,7 @@ export function createTranscript(pictures) {
       block.view = null;
     }
     first = keepFrom;
+    drawTop();
   }
 
   function flush() {
@@ -153,13 +194,13 @@ export function createTranscript(pictures) {
   scroller.addEventListener(
     'scroll',
     () => {
-      const top = scroller.scrollTop;
+      const at = scroller.scrollTop;
       const left = gap();
       if (left <= 2) stuck = true;
-      else if (top < lastTop) stuck = false;
+      else if (at < lastTop) stuck = false;
       else if (left < 24) stuck = true;
-      lastTop = top;
-      if (top < 600 && !stuck) drawOlder();
+      lastTop = at;
+      reachUp();
       jump.hidden = stuck || left < 80;
     },
     { passive: true },
@@ -177,6 +218,7 @@ export function createTranscript(pictures) {
     if (stuck) pin();
     else if (gap() <= 2) stuck = true;
     jump.hidden = stuck || gap() < 80;
+    reachUp();
   });
   sizes.observe(scroller);
   sizes.observe(inner);
@@ -199,9 +241,14 @@ export function createTranscript(pictures) {
     el,
     toLatest,
 
-    /** Replaces everything, for another agent or a freshly loaded conversation. */
-    show(items) {
+    /**
+     * Replaces everything, for another agent or a freshly loaded conversation. more: whether there can be older messages.
+     * Left out: this has no beginning worth telling about.
+     */
+    show(items, { more = null } = {}) {
       cancelAnimationFrame(frame);
+      asking = null;
+      older = more;
       frame = 0;
       dirty.clear();
       blocks = [];
@@ -211,8 +258,32 @@ export function createTranscript(pictures) {
       first = Math.max(0, last - CHUNK);
       list.replaceChildren(draw(first, last));
       message.hidden = true;
+      drawTop();
       drawTail();
       toLatest();
+      reachUp();
+    },
+
+    /** Puts older items in front of the ones that are here. What is being read stays where it is. */
+    prepend(items, { more }) {
+      older = more;
+      const here = blocks;
+      blocks = [];
+      for (const item of items) if (!isBlank(item)) place(item);
+      const [seam] = here;
+      if (seam?.kind === 'tool' && blocks.at(-1)?.kind === 'tool') {
+        // The same run of steps, cut in two.
+        const { items: before } = blocks.pop();
+        seam.items = new Map([...before, ...seam.items]);
+        for (const id of before.keys()) blockOf.set(id, seam);
+        dirty.add(seam);
+        queue();
+      }
+      first += blocks.length;
+      last += blocks.length;
+      blocks = [...blocks, ...here];
+      drawTop();
+      reachUp();
     },
 
     /** One line in place of the conversation, with an optional button. */
@@ -231,6 +302,7 @@ export function createTranscript(pictures) {
         if (isBlank(item)) return;
         message.hidden = true;
         dirty.add(place(item));
+        if (blocks.length === 1) drawTop();
       }
       queue();
     },

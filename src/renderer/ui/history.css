@@ -1,0 +1,40 @@
+/* Looking back in a chat: older messages. */
+
+.eh-ui .talk-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  margin-bottom: 16px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  user-select: none;
+}
+
+.eh-ui .talk-top .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--working);
+}
+
+.eh-ui .msg-notice[data-tone='divider'] {
+  align-items: center;
+  gap: 12px;
+  color: var(--text-faint);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.eh-ui .msg-notice[data-tone='divider']::before,
+.eh-ui .msg-notice[data-tone='divider']::after {
+  flex: 1 0 16px;
+  height: 1px;
+  background: var(--line-strong);
+  content: '';
+}
+
+.eh-ui .talk-list > :is(* + .msg-notice[data-tone='divider'], .msg-notice[data-tone='divider'] + *) {
+  margin-top: 28px;
+}

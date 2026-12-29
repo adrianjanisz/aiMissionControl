@@ -16,6 +16,7 @@ src/main/       Node side: window, agent engine, saving to disk
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
   helpers.js    What works beside a conversation: subagents and background commands
+  older.js      What was said before Claude Code shortened a chat, from its file
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
@@ -121,7 +122,7 @@ type Item =
   | { id: string; kind: 'assistant'; text: string; streaming: boolean; at: number } // markdown
   | { id: string; kind: 'tool'; tool: string; title: string; detail: string;
       status: 'running' | 'ok' | 'error'; output: string; pictures?: Picture[]; at: number } // the ones Claude looked at
-  | { id: string; kind: 'notice'; tone: 'info' | 'error'; text: string; at: number };
+  | { id: string; kind: 'notice'; tone: 'info' | 'error' | 'divider'; text: string; at: number }; // divider: a line across the chat
 
 interface Picture {        // shown from /picture/<agentId>/<id>
   id: string;              // made from what is in it, plus .png, .jpg, .gif or .webp
@@ -138,6 +139,8 @@ interface Picture {        // shown from /picture/<agentId>/<id>
 ```ts
 list(): Promise<Agent[]>
 transcript(id): Promise<Item[]>
+older(id): Promise<{ items: Item[]; more: boolean }>
+  // the part before what has been shown so far, which transcript() then has too. more: there can be more before that
 watch(id | null): Promise<void>      // the agent on screen. What is said in its chat elsewhere then arrives as items
 create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
   // no cwd: a folder is made in Documents/AI Mission Control. No name: the first message names the agent and its folder
@@ -232,6 +235,9 @@ They are kept in `pictures/<agentId>/` in the app's data folder and named after 
 Claude Code keeps every chat in `~/.claude/projects`. The engine reads those through the SDK and never writes to the files itself.
 
 - `imported` agents came from there. Their transcript is read from that file each time and not copied to the app's data.
+- Claude Code shortens a long chat: it puts a summary in place of what was said, and the SDK only returns what came
+  after. The rest is still in the file. `older.js` finds the places where that happened and reads one stretch at a time,
+  when the page asks. The SDK then works out which of those lines are the conversation, as it does for the newest part.
 - `shared` agents are imported, or were opened in the Claude app from here. Before each message the engine asks
   `claude agents --json` whether the chat is busy, and adds what was said elsewhere since `syncedAt`.
 - If something was said elsewhere, the process open here is closed: it has not heard it, and going on would drop it.
@@ -279,13 +285,15 @@ const store = createStore(bridge); await store.load();
 store.agents            // Map<id, Agent>
 store.items(id)         // Item[] (empty until loadTranscript resolves)
 store.loadTranscript(id)
+store.hasOlder(id)      // there can be more before items(id)
+store.loadOlder(id)     // puts the part before in front and resolves with hasOlder. { type: 'older', items } comes first
 store.selected          // id | null
 store.select(id | null, helperId?) // with a helperId its steps are shown over the conversation, without one the conversation
 store.helper            // the Helper to show, or null. It stays when it leaves Agent.helpers, until something else is selected
 store.helperItems       // Item[] (empty until loadHelper resolves)
 store.loadHelper()
 store.auth              // Auth
-store.subscribe(fn)     // fn({ type: 'agent' | 'removed' | 'item' | 'delta' | 'items' | 'select' | 'auth' |
+store.subscribe(fn)     // fn({ type: 'agent' | 'removed' | 'item' | 'delta' | 'items' | 'older' | 'select' | 'auth' |
                         //      'helper' | 'helper-item' | 'helper-items', id, ... }); returns unsubscribe
 ```
 

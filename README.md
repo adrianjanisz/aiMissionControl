@@ -46,6 +46,7 @@ Your Claude Code chats are on the map too, whether they started in the Claude ap
 - **Open in Claude** shows a chat from here in the Claude app. Chats made here only appear there once you do.
 - While the Claude app is working on a chat you can follow it here, but not send to it. Two programs writing at once would lose messages. The Claude app cannot tell when a chat is working here, so do not send to it there until it is done. If you do, what still ran in the background here is stopped.
 - Chats from the Claude app keep the permissions, model and effort they have there. What you change here, the name too, may not change there.
+- Claude shortens long chats to make room. Scroll up to read what was said before that, back to the first message.
 - Deleting one of these chats deletes its messages for both. The Claude app may still list it.
 - Side chats stay in the chat you opened them from, so they are not on the map.
 - Chats from the Chat tab of the Claude app live on claude.ai and are not included.

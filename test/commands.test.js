@@ -140,7 +140,7 @@ test('answers show up in the chat and the turn ends', async () => {
   runs[0].say({ type: 'system', subtype: 'notification', text: 'ctrl+o to see' });
   await tick();
   assert.deepEqual(texts(id), ['user: /usage', 'assistant: You have used 5%  ', 'notice: /help does not work in this app. Type / to see what does.', 'notice: No messages to compact',
-    'assistant: Later  ', 'notice: Claude shortened what it remembers of this chat, to make room.', 'notice: Careful']);
+    'assistant: Later  ', 'notice: Claude shortened the chat here and kept a summary', 'notice: Careful']);
   engine.shutdown();
 });
 

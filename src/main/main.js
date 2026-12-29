@@ -97,6 +97,7 @@ const calls = {
     await engine.watch(text(id, 100));
     return engine.transcript(id);
   },
+  older: (id) => engine.older(text(id, 100)),
   watch: (id) => engine.watch(id === null ? null : text(id, 100)),
   create: async (request) =>
     engine.create({

@@ -83,10 +83,21 @@ const PLAN = [
   'One thing I am not sure about: the shop only has room for six skins at a time. I would add a second page instead of making them smaller.',
 ].join('\n\n');
 
+// What was said in "Chem lab report" before Claude shortened it.
+const EARLIER = [
+  ['What does the rubric want in the abstract?', 'Four things, in this order: the aim, the method in one line, the **main result with its error**, and what it means.'],
+  ['Can you check my numbers for trial 3?', 'Trial 3 is off by a factor of ten. You wrote 0.245 L where the lab sheet says 24.5 mL. With that fixed all four trials agree within 2 %.'],
+  ['Which error should I use, the percent one or the standard deviation?', 'Use both, for different things:\n\n- The **standard deviation** shows how much your trials differ from each other\n- The **percent error** shows how far the average is from the accepted value'],
+  ['Make a table of the trials', '| Trial | Volume (mL) | Molarity |\n|---|---:|---:|\n| 1 | 24.6 | 0.102 |\n| 2 | 24.4 | 0.103 |\n| 3 | 24.5 | 0.102 |\n| 4 | 24.7 | 0.101 |'],
+  ['Is the discussion too long?', 'A little. The second paragraph repeats the result, so I would cut its first two sentences. The part about the naïve estimate is good, keep it.'],
+  ['Add a sentence about the indicator', 'Done. It says that phenolphthalein turns pink just past the end point, so every volume is slightly too high.'],
+];
+
 export function createMockBridge({ count = 9, live = true, signedIn = true, speechState = 'missing' } = {}) {
   const listeners = new Set();
   const agents = new Map();
   const items = new Map();
+  const earlier = new Map(); // id -> parts that older() has not given yet, the newest last
   const hidden = new Map();
   const drafts = new Map();
   let serial = 0;
@@ -219,6 +230,21 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     patchHelper(id, helperId, { activity: title });
   }
 
+  const shortened = (at) => ({ id: uid('i'), kind: 'notice', tone: 'divider', text: 'Claude shortened the chat here and kept a summary', at });
+
+  function addEarlier(id) {
+    const day = 24 * 60 * MIN;
+    const part = (at) =>
+      [...EARLIER, ...EARLIER, ...EARLIER].flatMap(([question, answer], n) => [
+        { id: uid('i'), kind: 'user', text: question, at: at + n * 9 * MIN },
+        { id: uid('i'), kind: 'tool', tool: 'Read', title: 'Reading lab-report.md', detail: 'lab-report.md', status: 'ok', output: '88 lines', at: at + n * 9 * MIN },
+        { id: uid('i'), kind: 'assistant', text: answer, streaming: false, at: at + n * 9 * MIN + MIN },
+      ]);
+    const now = Date.now();
+    earlier.set(id, [part(now - 6 * day), [shortened(now - 5 * day), ...part(now - 4 * day)]]);
+    items.get(id).unshift(shortened(now - 3 * day));
+  }
+
   const permission = () => ({
     id: uid('p'),
     kind: 'permission',
@@ -284,7 +310,8 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
   ];
   for (let n = 0; n < count; n++) {
     const [name, status, extra] = SEEDS[n % SEEDS.length];
-    seed(n < SEEDS.length ? name : `${name} ${Math.floor(n / SEEDS.length) + 1}`, status, structuredClone(extra ?? {}));
+    const id = seed(n < SEEDS.length ? name : `${name} ${Math.floor(n / SEEDS.length) + 1}`, status, structuredClone(extra ?? {}));
+    if (name === 'Chem lab report') addEarlier(id);
   }
 
   for (const { id, name } of agents.values()) if (name === 'Karambit skins') drafts.set(id, { text: 'Can you also make a gold one', pictures: [] });
@@ -370,6 +397,13 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       await wait(120);
       addPictures(id);
       return structuredClone(items.get(id) ?? []);
+    },
+    async older(id) {
+      await wait(500);
+      const parts = earlier.get(id) ?? [];
+      const part = parts.pop() ?? [];
+      items.get(id)?.unshift(...part);
+      return { items: structuredClone(part), more: parts.length > 0 };
     },
     watch: async () => {},
     async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = USUAL_EFFORT }) {

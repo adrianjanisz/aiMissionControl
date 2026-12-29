@@ -1,7 +1,7 @@
 // The page's one copy of the truth. The scene and the panel both read from here.
 export function createStore(bridge) {
   const agents = new Map();
-  const transcripts = new Map(); // id -> { items, index, loaded, loading }
+  const transcripts = new Map(); // id -> { items, index, loaded, loading, older, fetching }
   const listeners = new Set();
   let selected = null;
   let shown = null; // { helper, entry }: the helper whose steps are open. It stays here when it leaves the map, until it is closed
@@ -11,7 +11,7 @@ export function createStore(bridge) {
     for (const fn of [...listeners]) fn(change);
   };
 
-  const blank = () => ({ items: [], index: new Map(), loaded: false, loading: null });
+  const blank = () => ({ items: [], index: new Map(), loaded: false, loading: null, older: true, fetching: null });
 
   function transcript(id) {
     let entry = transcripts.get(id);
@@ -129,6 +129,30 @@ export function createStore(bridge) {
           entry.loading = null;
         });
       return entry.loading;
+    },
+
+    /** Whether there can be more of this chat before what is here. */
+    hasOlder: (id) => transcripts.get(id)?.older ?? false,
+
+    /** Puts the part before what is here in front of it. Resolves with whether there can be more. */
+    loadOlder(id) {
+      const entry = transcripts.get(id);
+      if (!entry?.loaded || !entry.older) return Promise.resolve(false);
+      entry.fetching ??= bridge
+        .older(id)
+        .then(({ items, more }) => {
+          if (transcripts.get(id) !== entry) return false; // the chat is gone, or starts over
+          const before = items.filter((item) => !entry.index.has(item.id));
+          entry.items = [...before, ...entry.items];
+          entry.index = new Map(entry.items.map((item, at) => [item.id, at]));
+          entry.older = more;
+          emit({ type: 'older', id, items: before });
+          return more;
+        })
+        .finally(() => {
+          entry.fetching = null;
+        });
+      return entry.fetching;
     },
 
     /** What the open helper has done so far. Asked again for a command, whose output does not arrive by itself. */

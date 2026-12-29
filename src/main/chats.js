@@ -4,6 +4,7 @@ import { createReadStream, watch } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { ChatFiles } from './older.js';
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const REST = 1_000; // the least time between two looks at the chats
@@ -15,6 +16,7 @@ export class ClaudeChats {
   #env;
   #home;
   #app;
+  #files;
   #folders = new Map(); // chat id -> its folder, for the ones the SDK does not know it of
 
   /**
@@ -29,6 +31,9 @@ export class ClaudeChats {
     this.#env = env;
     this.#home = home;
     this.#app = app;
+    // The SDK also works out the conversation from lines it is given, so it means the same everywhere.
+    const given = (lines) => ({ append: async () => {}, load: async () => lines });
+    this.#files = new ChatFiles({ home, messages: (id, lines) => sdk.getSessionMessages(id, { sessionStore: given(lines) }) });
   }
 
   /**
@@ -92,7 +97,11 @@ export class ClaudeChats {
   /** When the chat last changed, or 0 when it is gone. */
   changedAt = async (id, cwd) => (await this.#sdk.getSessionInfo(id, { dir: cwd }))?.lastModified ?? 0;
 
+  /** What was said since Claude Code last shortened the chat, or all of it. Then it begins with a summary (isCompactSummary). */
   read = (id, cwd) => this.#sdk.getSessionMessages(id, { dir: cwd });
+
+  /** What was said before that summary, up to the one before it. */
+  before = (id, summary) => this.#files.before(id, summary);
 
   rename = (id, title, cwd) => this.#sdk.renameSession(id, title, { dir: cwd });
 

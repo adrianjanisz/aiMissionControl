@@ -9,13 +9,24 @@ const HIDDEN = /<(system-reminder|task-notification|local-command-[a-z]+|command
 const COMMAND = /<command-name>([\s\S]*?)<\/command-name>(?:\s*<command-args>([\s\S]*?)<\/command-args>)?/g;
 const PASTED = /<\/?pasted_content\b[^>]*>\n?/g;
 
-const timeOf = (row) => Date.parse(row.timestamp ?? '') || 0;
+/** When a message was written, in ms. */
+export const timeOf = (row) => Date.parse(row.timestamp ?? '') || 0;
 
 /** When the newest message was written, in ms. */
 export const lastTime = (rows) => rows.reduce((last, row) => Math.max(last, timeOf(row)), 0);
 
-/** Only what was written after `time`. */
-export const rowsAfter = (rows, time) => rows.filter((row) => timeOf(row) > time);
+/**
+ * Only what was written after `time`. A summary can be older than what was said right before it took effect, so that one
+ * is new when it is not `summary`, the last one seen. null: not known, so none is.
+ */
+export const rowsAfter = (rows, time, summary = null) =>
+  rows.filter((row) => (row.isCompactSummary ? summary !== null && row.uuid !== summary : timeOf(row) > time));
+
+/** The id of the summary these messages begin with, when Claude Code shortened the chat before them. '' otherwise. */
+export const summaryOf = (rows) => (rows[0]?.isCompactSummary ? rows[0].uuid : '');
+
+/** Said where a chat was shortened. */
+export const shortened = (id, at) => ({ id, kind: 'notice', tone: 'divider', text: 'Claude shortened the chat here and kept a summary', at });
 
 function yourWords(row, content = row.message.content) {
   if (row.origin?.kind === 'task-notification') return '';
@@ -68,12 +79,7 @@ export function itemsFromRows(rows, { cwd = '', known = () => undefined, running
     if (row.type !== 'user') continue;
 
     if (row.isCompactSummary) {
-      if (whole) {
-        put({
-          id: row.uuid, kind: 'notice', tone: 'info', at,
-          text: 'Claude shortened this chat to make room. Older messages may still be there in the Claude app.',
-        });
-      }
+      put(shortened(row.uuid, at));
       continue;
     }
     if (Array.isArray(content)) {

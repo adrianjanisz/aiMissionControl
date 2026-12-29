@@ -46,7 +46,9 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
 
   // --- Body ---
   const viewer = createViewer();
-  const transcript = createTranscript(createPictures({ viewer, owner: () => current, items: () => store.items(current) }));
+  const transcript = createTranscript(createPictures({ viewer, owner: () => current, items: () => store.items(current) }), {
+    loadOlder: () => store.loadOlder(current),
+  });
   const asks = h('div', { class: 'asks', hidden: true });
   const composer = createComposer({
     bridge,
@@ -365,7 +367,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
 
   async function load(id) {
     if (store.isLoaded(id)) {
-      transcript.show(store.items(id));
+      transcript.show(store.items(id), { more: store.hasOlder(id) });
       sayIfEmpty();
       return;
     }
@@ -446,8 +448,10 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
       drawRequest();
       seen(false);
     } else if (change.type === 'items') {
-      transcript.show(store.items(current));
+      transcript.show(store.items(current), { more: store.hasOlder(current) });
       sayIfEmpty();
+    } else if (change.type === 'older') {
+      transcript.prepend(change.items, { more: store.hasOlder(current) });
     } else if ((change.type === 'item' || change.type === 'delta') && store.isLoaded(current)) {
       transcript.put(change.item);
     }

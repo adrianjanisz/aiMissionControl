@@ -8,7 +8,7 @@ import { MODES as MODE_WORDS } from '../renderer/ui/words.js';
 import { isInside } from './deleting.js';
 import { clip, describeTool, plainText, requestDetail, resultText } from './describe.js';
 import { Helpers, listed } from './helpers.js';
-import { itemsFromRows, lastTime, rowsAfter } from './history.js';
+import { itemsFromRows, lastTime, rowsAfter, shortened, summaryOf, timeOf } from './history.js';
 import { nameFromPrompt } from './naming.js';
 import { askQuietly } from './quiet.js';
 import { pictureName, splitPictures } from './pictures.js';
@@ -29,6 +29,14 @@ const OUTPUT_LIMIT = 8_000; // characters of a tool's output kept in the transcr
 const IDLE_CLOSE = 5 * 60_000; // a quiet agent's process is closed after this, and resumed on the next message
 const END_PATIENCE = 2_000; // for background work to stop, and then for its Claude to go
 const STOP_PATIENCE = 8_000; // how long Stop waits before closing the process
+const OLDER_ITEMS = 400; // how many older messages and steps the page gets at a time
+
+/**
+ * What was said before the messages an agent has. chat: whose file it is in. start: the summary those messages begin with.
+ * summary: the one to go on reading before ('': that is all). items: read, but not all on the page yet. next: the summary
+ * they begin with. shown: how many came from there so far.
+ */
+const pastOf = (chat, start) => ({ chat, start, summary: start, items: null, next: '', shown: 0 });
 
 const ELSEWHERE = {
   busy: ['working', 'In the Claude app'],
@@ -136,6 +144,41 @@ export class Engine extends EventEmitter {
       if (agent.imported && !agent.loaded) throw error;
       console.error(`Could not read a chat: ${error.message}`);
     }
+    await agent.fetching?.catch(() => {}); // so the transcript has it, whoever asked for it
+  }
+
+  /**
+   * The part of the chat before what was shown so far. Claude Code keeps that out of sight once it has shortened a
+   * chat. A chat that was made here has everything in its own transcript.
+   */
+  async older(id) {
+    const agent = this.#get(id);
+    if (agent.imported && !agent.loaded) await this.#catchUp(agent);
+    agent.fetching ??= this.#fetchOlder(agent).finally(() => {
+      agent.fetching = null;
+    });
+    return agent.fetching;
+  }
+
+  async #fetchOlder(agent) {
+    const { past } = agent;
+    while (this.#chats && past?.summary) {
+      if (!past.items) {
+        const rows = await this.#chats.before(past.chat, past.summary);
+        if (agent.past !== past) return { items: [], more: true }; // it went on in another file meanwhile
+        // Claude keeps the last few messages next to its summary, so those are on the page already.
+        const shown = new Set(this.#items(agent).map((item) => item.id));
+        past.items = itemsFromRows(rows, { cwd: agent.cwd, keep: this.#keep(agent) }).filter((item) => !shown.has(item.id));
+        past.next = summaryOf(rows);
+      }
+      const items = past.items.splice(-OLDER_ITEMS);
+      if (!past.items.length) Object.assign(past, { summary: past.next, items: null });
+      if (!items.length) continue;
+      this.#items(agent).unshift(...items);
+      past.shown += items.length;
+      return { items, more: past.summary !== '' };
+    }
+    return { items: [], more: false };
   }
 
   models = () => this.#models;
@@ -604,7 +647,7 @@ export class Engine extends EventEmitter {
     const cut = agent.helpers.running;
     this.#close(agent);
     Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0 });
-    if (agent.imported) Object.assign(agent, { items: [], loaded: false });
+    if (agent.imported) Object.assign(agent, { items: [], loaded: false, past: null });
     this.#sayCut(agent, cut);
     this.#changed(agent, chat.updatedAt);
     this.emit('event', { type: 'history', id: agent.id });
@@ -673,15 +716,18 @@ export class Engine extends EventEmitter {
     const whole = agent.imported && !agent.loaded;
     if (!whole && agent.changedAt <= agent.readAt) return;
     const from = agent.changedAt;
-    const rows = await this.#chats.read(agent.sessionId, agent.cwd);
+    let rows = await this.#chats.read(agent.sessionId, agent.cwd);
+    const summary = summaryOf(rows);
+    if (!whole) rows = await this.#withGap(agent, rows);
     if (agent.state === 'working') return;
     agent.readAt = from;
-    const news = whole ? rows : rowsAfter(rows, agent.syncedAt);
+    const news = whole ? rows : rowsAfter(rows, agent.syncedAt, agent.summary);
+    agent.summary = summary;
     if (!news.length && !whole) return;
     const options = { cwd: agent.cwd, whole, running: agent.elsewhere !== '', keep: this.#keep(agent) };
     if (whole) {
       agent.items = [...itemsFromRows(news, options), ...this.#items(agent)];
-      agent.loaded = true;
+      Object.assign(agent, { loaded: true, past: pastOf(agent.sessionId, summary) });
     } else {
       const shown = this.#items(agent);
       const items = itemsFromRows(news, { ...options, known: (id) => shown.findLast((other) => other.id === id) });
@@ -696,6 +742,18 @@ export class Engine extends EventEmitter {
     }
     agent.syncedAt = Math.max(agent.syncedAt, lastTime(news));
     this.#saves.saveAgents(this.#saved);
+  }
+
+  /** Claude can shorten a chat after it was last read here. Then the first part of what is new is above the summary. */
+  async #withGap(agent, rows) {
+    const since = () => rows.find((row) => !row.isCompactSummary);
+    while (summaryOf(rows) && !(since() && timeOf(since()) <= agent.syncedAt)) {
+      const before = await this.#chats.before(agent.sessionId, summaryOf(rows)).catch(() => []);
+      if (!before.length) break; // then at least the rest of it
+      const known = new Set(before.map((row) => row.uuid));
+      rows = [...before, ...rows.filter((row) => !known.has(row.uuid))];
+    }
+    return rows;
   }
 
   // ---- Models ----
@@ -758,7 +816,10 @@ export class Engine extends EventEmitter {
       leaving: null, // set while it is being deleted
       claiming: null, // set while it is made ready to go on here
       reading: null, // set while its chat is being read
-      loaded: false, // an imported chat has been read in full
+      loaded: false, // an imported chat has been read, as far back as Claude still knows it word for word
+      past: null, // what comes before that, see pastOf
+      fetching: null, // set while older messages are being read
+      summary: null, // the last summary that was seen in its chat. null: not known
       readAt: 0, // what changedAt was when the chat was last read
       changedAt: 0, // when the saved chat last changed
       draft: { text: '', pictures: [] },
@@ -794,6 +855,7 @@ export class Engine extends EventEmitter {
       turns: saved.turns ?? 0,
       sessionId: saved.sessionId ?? '',
       sessions: saved.sessions ?? [saved.sessionId].filter(Boolean),
+      past: saved.past ? pastOf(saved.past.chat, saved.past.summary) : null,
       imported: saved.imported === true,
       shared: saved.shared === true,
       archived: saved.archived === true,
@@ -835,6 +897,8 @@ export class Engine extends EventEmitter {
       turns: agent.turns,
       sessionId: agent.sessionId,
       sessions: agent.sessions,
+      // An imported chat is read again. For one that became ours this is the way back to what was said before.
+      ...(!agent.imported && agent.past?.start && { past: { chat: agent.past.chat, summary: agent.past.start } }),
       imported: agent.imported,
       shared: agent.shared,
       archived: agent.archived,
@@ -911,7 +975,8 @@ export class Engine extends EventEmitter {
   }
 
   #keepItems(agent) {
-    if (!agent.imported) this.#saves.saveItems(agent.id, () => this.#items(agent));
+    // What was read back from Claude's own file stays there.
+    if (!agent.imported) this.#saves.saveItems(agent.id, () => this.#items(agent).slice(agent.past?.shown ?? 0));
   }
 
   #note(agent, tone, text) {
@@ -1149,7 +1214,8 @@ export class Engine extends EventEmitter {
     if (message.subtype === 'commands_changed') this.#commands.learn(agent.cwd, agent.trusted === true, message.commands);
     if (message.subtype === 'local_command_output') this.#answer(agent, message.content);
     if (message.subtype === 'compact_boundary') {
-      this.#note(agent, 'info', 'Claude shortened what it remembers of this chat, to make room.');
+      this.#put(agent, shortened(message.uuid ?? randomUUID(), Date.now()));
+      agent.summary = null; // its id is only in the file
     }
     // The "info" ones are for whoever looks into every detail. Other messages only speak of keys in a terminal.
     if (message.subtype === 'informational' && message.level !== 'info' && message.content) {
