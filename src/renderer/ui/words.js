@@ -27,6 +27,38 @@ export function modelWord(model, list) {
   return list.some((other) => other.name === behind) ? behind : model.name;
 }
 
+/** How much of a limit is used now. Once its time is up it starts over, whatever was said before. */
+export const usedNow = ({ percent, resetsAt }, now) => (resetsAt > 0 && resetsAt <= now ? 0 : percent);
+
+const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+/** "today at 5:10 PM", "Thursday at 5:00 AM", "January 9 at 5:00 AM" */
+export function dayAndTime(at, now) {
+  const midnight = (time) => new Date(time).setHours(0, 0, 0, 0);
+  const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
+  if (days === 0) return `today at ${clock(at)}`;
+  if (days === 1) return `tomorrow at ${clock(at)}`;
+  const day = days > 1 && days < 7 ? { weekday: 'long' } : { month: 'long', day: 'numeric' };
+  return `${new Date(at).toLocaleDateString([], day)} at ${clock(at)}`;
+}
+
+/** What to say under a limit. */
+export function aboutLimit(limit, now) {
+  const used = usedNow(limit, now);
+  if (limit.resetsAt <= now) return limit.resetsAt > 0 ? 'Has just reset' : used === 0 ? 'Not used yet' : '';
+  const when = dayAndTime(limit.resetsAt, now);
+  if (used >= 100) return `Used up. Claude can go on ${when}`;
+  return used >= 90 ? `Almost used up. Resets ${when}` : `Resets ${when}`;
+}
+
+/** "just now", "4 minutes ago", "2 hours ago" */
+export function timeAgo(at, now) {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return plural(minutes, '1 minute ago', '# minutes ago');
+  return plural(Math.floor(minutes / 60), '1 hour ago', '# hours ago');
+}
+
 export function baseName(path) {
   return path.split(/[\\/]+/).filter(Boolean).at(-1) ?? path;
 }

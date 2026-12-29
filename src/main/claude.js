@@ -22,24 +22,7 @@ export function agentEnv(source = process.env) {
   return env;
 }
 
-/** The models this account can use, in the shape docs/CONTRACT.md describes. Asking costs nothing: no message is sent. */
-export async function listModels(query, cwd) {
-  let letGo;
-  const silence = (async function* () {
-    await new Promise((done) => (letGo = done));
-  })();
-  const chat = query({
-    prompt: silence,
-    options: { cwd, env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE, settingSources: ['user'], permissionMode: 'default' },
-  });
-  try {
-    return toModels(await chat.supportedModels());
-  } finally {
-    letGo?.();
-    chat.close();
-  }
-}
-
+/** The models this account can use, in the shape docs/CONTRACT.md describes. `rows` is what the SDK's supportedModels() gives. */
 export function toModels(rows) {
   const shape = (row) => ({
     value: row.value === 'default' ? '' : row.value,

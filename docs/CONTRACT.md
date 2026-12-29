@@ -7,6 +7,8 @@ src/main/       Node side: window, agent engine, saving to disk
   chats.js      Claude Code's own chats on this PC: list, read, rename, which are open, hand over to the Claude app
   claude-app.js What the Claude app says about its chats: titles, archived, older copies
   history.js    Turns one of those into Items
+  quiet.js      Asks Claude Code something without sending a message
+  limits.js     How much of the Claude plan is used, and when to ask for it
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
@@ -57,6 +59,14 @@ interface Model {
   description: string;     // "Most efficient for simpler tasks"
   efforts: Effort[];       // levels it accepts. Empty: no effort control
   older: boolean;          // keep these behind the current ones
+}
+
+interface Limit {          // one limit of the Claude plan
+  id: string;              // 'five_hour', 'seven_day', or another one, for example for a single model
+  name: string;            // "5-hour", "Weekly", "Weekly, Fable"
+  percent: number;         // 0 to 100. Only 100 when it is reached
+  resetsAt: number;        // ms, or 0 when not known. Once that is past, percent is out of date and counts as 0
+  at: number;              // ms, when Claude said so
 }
 
 interface Removal {        // what deleting an agent would take with it
@@ -117,6 +127,7 @@ pickFolder(): Promise<string | null>
 openFolder(id): Promise<void>
 openInClaude(id): Promise<void>      // shows the same chat in the Claude app. Rejects with a sentence for the user
 openLink(url): Promise<void>         // http(s) only, opens in the default browser
+limits(): Promise<Limit[]>           // empty when not known, so also when signed out. New ones arrive as { type: 'limits', limits }
 auth(): Promise<Auth>
 signIn(): Promise<void>              // opens Claude's own login page in the browser. The app never sees a password
 speech(): Promise<Speech>            // the speech-to-text model for dictation. It runs on this PC
@@ -128,7 +139,7 @@ useSong(own: boolean): Promise<Music> // the user's song or the app's own
 onEvent(cb): () => void
   // { type: 'agent', agent } | { type: 'removed', id } | { type: 'item', id, item }  (insert or replace by item.id)
   // { type: 'delta', id, itemId, text }  append to an assistant item
-  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
+  // { type: 'speech', speech } | { type: 'models' }  the list changed | { type: 'hidden' }  the hidden chats changed | { type: 'limits', limits } | { type: 'history', id }  ask for the transcript again | { type: 'auth', auth } | { type: 'open', id }  (a notification was clicked; handled in app.js)
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
@@ -170,6 +181,15 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.
+
+## Claude limits
+
+- The numbers come from the SDK's usage call, which it calls experimental. `limits.js` is the only place that knows it, and an
+  answer that looks different means "not known": then the title bar shows nothing.
+- Asking takes a chat that is open anyway, or starts Claude Code for a moment. No message is sent. It asks at the start, when a
+  turn ends (in the Claude app too), when the window gets the focus, when a limit resets, and every five minutes. At most once
+  a minute, and not while the window is out of sight.
+- A chat that runs here hears about the 5-hour and the weekly limit by itself, and that is used right away.
 
 ## Store (`store.js`)
 

@@ -85,7 +85,7 @@ export class Engine extends EventEmitter {
    * chats        the chats Claude Code keeps on this PC, see chats.js
    * options      passed on to every query (env, executable)
    *
-   * Emits 'event' with the events in docs/CONTRACT.md, and 'signed-out'.
+   * Emits 'event' with the events in docs/CONTRACT.md, 'signed-out', and 'limit' with what a chat hears about the plan's limits.
    */
   constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
@@ -353,6 +353,9 @@ export class Engine extends EventEmitter {
   }
 
   folder = (id) => this.#get(id).cwd;
+
+  /** The SDK's side of a chat that is open right now, or null. */
+  running = () => [...this.#agents.values()].find((agent) => agent.live)?.live.query ?? null;
 
   isBusy = () => [...this.#agents.values()].some((agent) => agent.state === 'working' || agent.pendings.size > 0);
 
@@ -973,6 +976,7 @@ export class Engine extends EventEmitter {
   }
 
   #receiveLimit(agent, live, info) {
+    this.emit('limit', info);
     if (info?.status !== 'rejected' || live.warned) return;
     live.warned = true;
     const at = info.resetsAt && new Date(info.resetsAt < 1e12 ? info.resetsAt * 1000 : info.resetsAt);

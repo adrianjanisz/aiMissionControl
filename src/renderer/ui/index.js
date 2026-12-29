@@ -2,6 +2,7 @@
 import { h, setText } from './dom.js';
 import { createForm } from './create.js';
 import { createHidden } from './hidden.js';
+import { createLimits } from './limits.js';
 import { linkAddress } from './markdown.js';
 import { createModels } from './model.js';
 import { createMusic } from './music.js';
@@ -126,7 +127,8 @@ export function createUI({ root, store, bridge }) {
   });
 
   const hidden = createHidden({ bridge });
-  const titlebar = createTitlebar({ store, hidden: hidden.el, onCreate: () => form.open() });
+  const limits = createLimits({ bridge });
+  const titlebar = createTitlebar({ store, hidden: hidden.el, limits: limits.el, onCreate: () => form.open() });
   const music = createMusic({ bridge });
   const empty = h('p', { class: 'empty', hidden: true }, 'No agents yet. Choose New agent to start one.');
 
@@ -162,7 +164,7 @@ export function createUI({ root, store, bridge }) {
     if (event.key === 'Escape') {
       // An open drop-down closes itself.
       if (root.querySelector('select:open')) return;
-      if (hidden.back() || music.back() || form.back() || panel.back()) event.preventDefault();
+      if (hidden.back() || limits.back() || music.back() || form.back() || panel.back()) event.preventDefault();
       else if (store.selected !== null) {
         event.preventDefault();
         store.select(null);

@@ -1,0 +1,177 @@
+/* The Claude limits in the title bar, and the card behind them. */
+
+.eh-ui .limits {
+  position: relative;
+  flex: none;
+  margin-right: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.eh-ui .limits-open {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  border-radius: 5px;
+  font: var(--mono);
+  white-space: nowrap;
+}
+
+.eh-ui .limits-open:is(:hover, [aria-expanded='true']) {
+  background: var(--hover);
+}
+
+.eh-ui .limit {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-soft);
+}
+
+.eh-ui .limit-number {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.eh-ui .limit-meter {
+  --fill: var(--idle);
+  display: block;
+  overflow: hidden;
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fill) 26%, transparent);
+}
+
+.eh-ui .limit-meter span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--fill);
+}
+
+/* A shape and heavier type come with the colour, so it never speaks alone. */
+.eh-ui :is(.limit, .limit-row) .icon {
+  display: none;
+  width: 13px;
+  height: 13px;
+  color: #ff8aa3;
+}
+
+.eh-ui [data-level='warm'] .limit-meter {
+  --fill: var(--disk);
+}
+
+.eh-ui [data-level]:not([data-level='normal']) :is(.limit-name, .limit-number) {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.eh-ui :is([data-level='high'], [data-level='full']) .limit-meter {
+  --fill: var(--error);
+}
+
+.eh-ui :is([data-level='high'], [data-level='full']) .icon {
+  display: block;
+}
+
+.eh-ui .limit:is([data-level='high'], [data-level='full']) {
+  border-color: var(--error);
+  background: rgb(255 82 119 / 0.16);
+}
+
+/* --- The card --- */
+
+.eh-ui .limits-card {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 316px;
+  max-height: calc(100vh - var(--titlebar) - 16px);
+  padding: 12px 14px 11px;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--hull-raised);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.eh-ui .limits-card h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.eh-ui .limits-list {
+  display: grid;
+  gap: 13px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eh-ui .limit-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.eh-ui .limit-top .limit-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.eh-ui .limit-top .limit-number {
+  font: var(--mono);
+}
+
+.eh-ui .limit-row .limit-meter {
+  width: 100%;
+  margin: 5px 0 4px;
+}
+
+.eh-ui .limit-about {
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.eh-ui .limit-row[data-level='full'] .limit-about {
+  color: var(--text);
+}
+
+.eh-ui .limits-age {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+/* --- A title bar with too much in it --- */
+
+/* What can be missed goes first. The numbers and the shapes of the states always stay. */
+.eh-ui .bar.tight-1 .bar-name span,
+.eh-ui .bar.tight-2 .limits-open .limit-meter,
+.eh-ui .bar.tight-3 .count-word,
+.eh-ui .bar.tight-4 .new-agent span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Room to take hold of the window. */
+.eh-ui .bar-counts::after {
+  flex: none;
+  width: 44px;
+  height: 1px;
+  content: '';
+}

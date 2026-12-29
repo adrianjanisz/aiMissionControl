@@ -37,6 +37,10 @@ Your Claude Code chats are on the map too, whether they started in the Claude ap
 - Side chats stay in the chat you opened them from, so they are not on the map.
 - Chats from the Chat tab of the Claude app live on claude.ai and are not included.
 
+## Claude limits
+
+The title bar always shows how much of your Claude plan you have used: the 5-hour limit and the weekly one. Everything you do with Claude counts, also outside this app. Point at it for all your limits and when they reset. It stands out from 75%, and more from 90%.
+
 ## Dictation
 
 Press the microphone (or Ctrl+D in a message box), speak, and press it again. Esc throws it away. Nothing is sent until you send it.

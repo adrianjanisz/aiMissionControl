@@ -14,6 +14,13 @@ const MODELS = [
   { value: 'claude-opus-4-6', name: 'Opus 4.6', description: 'For complex work and everyday tasks', efforts: ['low', 'medium', 'high', 'max'], older: true },
 ];
 
+// What the demo account has used of its plan. One is far enough to stand out.
+const mockLimits = () => {
+  const now = Date.now();
+  const limit = (id, name, percent, hours) => ({ id, name, percent, resetsAt: now + hours * 60 * MIN, at: now });
+  return [limit('five_hour', '5-hour', 78, 1.4), limit('seven_day', 'Weekly', 31, 61), limit('model Fable', 'Weekly, Fable', 12, 61)];
+};
+
 const STEPS = [
   ['Read', 'Reading notes.md', 'notes.md', '42 lines'],
   ['WebSearch', 'Searching the web', 'tidal locking exoplanets', '8 results'],
@@ -300,6 +307,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     music: async () => ({ song: '', own: false }),
     pickSong: async () => null,
     useSong: async () => ({ song: '', own: false }),
+    limits: async () => (auth.state === 'in' ? mockLimits() : []),
     auth: async () => ({ ...auth }),
     async signIn() {
       auth = { state: 'signing-in', message: '' };
@@ -307,6 +315,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       await wait(1800);
       auth = { state: 'in', message: '' };
       emit({ type: 'auth', auth });
+      emit({ type: 'limits', limits: mockLimits() });
     },
     onEvent(fn) {
       listeners.add(fn);

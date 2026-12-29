@@ -1,27 +1,31 @@
-// The title bar: the app's name, how many agents are in each state, and the button for a new one.
+// The title bar: the app's name, how many agents are in each state, the Claude limits, and the button for a new agent.
 import { button, h, icon, setText } from './dom.js';
 
 const COUNTS = [
-  { status: 'needs', text: (n) => (n === 1 ? '1 needs you' : `${n} need you`) },
-  { status: 'working', text: (n) => `${n} working` },
-  { status: 'done', text: (n) => `${n} done` },
-  { status: 'error', text: (n) => `${n} stopped` },
+  { status: 'needs', word: (n) => (n === 1 ? 'needs you' : 'need you') },
+  { status: 'working', word: () => 'working' },
+  { status: 'done', word: () => 'done' },
+  { status: 'error', word: () => 'stopped' },
 ];
+const STEPS = 4; // how often the bar can give something up to make room, see limits.css
 
-export function createTitlebar({ store, hidden, onCreate }) {
+export function createTitlebar({ store, hidden, limits, onCreate }) {
   const counts = COUNTS.map((entry) => {
-    const label = h('span');
-    const el = button({ class: 'count', 'data-status': entry.status, hidden: true }, icon(entry.status), label);
+    const number = h('span');
+    const word = h('span', { class: 'count-word' });
+    const el = button({ class: 'count', 'data-status': entry.status, hidden: true }, icon(entry.status), h('span', null, number, word));
     el.addEventListener('click', () => jump(entry.status));
-    return { ...entry, el, label };
+    return { ...entry, el, number, wordEl: word };
   });
-  const create = button({ class: 'new-agent', title: 'New agent (Ctrl+N)', onclick: onCreate }, icon('plus'), 'New agent');
+  const create = button({ class: 'new-agent', title: 'New agent (Ctrl+N)', onclick: onCreate }, icon('plus'), h('span', null, 'New agent'));
+  const states = h('div', { class: 'bar-counts', role: 'group', 'aria-label': 'Agents by status' }, counts.map((entry) => entry.el));
   const el = h(
     'header',
     { class: 'bar' },
-    h('h1', { class: 'bar-name' }, icon('mark'), 'AI Mission Control'),
-    h('div', { class: 'bar-counts', role: 'group', 'aria-label': 'Agents by status' }, counts.map((entry) => entry.el)),
+    h('h1', { class: 'bar-name' }, icon('mark'), h('span', null, 'AI Mission Control')),
+    states,
     hidden,
+    limits,
     create,
   );
 
@@ -39,7 +43,18 @@ export function createTitlebar({ store, hidden, onCreate }) {
     for (const entry of counts) {
       const total = totals[entry.status] ?? 0;
       entry.el.hidden = total === 0;
-      if (total) setText(entry.label, entry.text(total));
+      if (!total) continue;
+      setText(entry.number, String(total));
+      setText(entry.wordEl, ` ${entry.word(total)}`);
+      entry.el.title = `${total} ${entry.word(total)}`;
+    }
+  }
+
+  /** Gives up as little as it takes for everything to fit, and keeps a piece free to move the window by. */
+  function fit() {
+    for (let step = 0; step <= STEPS; step++) {
+      el.className = ['bar', ...Array.from({ length: step }, (_, n) => `tight-${n + 1}`)].join(' ');
+      if (states.scrollWidth <= states.clientWidth) return;
     }
   }
 
@@ -47,5 +62,7 @@ export function createTitlebar({ store, hidden, onCreate }) {
     if (change.type === 'agent' || change.type === 'removed') draw();
   });
   draw();
+  const sizes = new ResizeObserver(fit);
+  for (const part of [el, hidden, limits, ...counts.map((entry) => entry.el)]) sizes.observe(part);
   return { el };
 }

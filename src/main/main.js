@@ -4,14 +4,16 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
-import { Account, agentEnv, CLAUDE, listModels } from './claude.js';
+import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
 import { folderSettings, makeFolder, renameEmptyFolder } from './folders.js';
+import { Limits } from './limits.js';
 import { adoptFolder, NAME, OLD_NAME } from './moving.js';
 import { Music, SONG_TYPES } from './music.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
+import { askQuietly } from './quiet.js';
 import { Saves } from './saves.js';
 import { Speech } from './speech.js';
 
@@ -34,6 +36,7 @@ let win = null;
 let tray = null;
 let engine = null;
 let account = null;
+let limits = null;
 let speech = null;
 let music = null;
 let following = null; // the chats of other Claude windows
@@ -116,6 +119,7 @@ const calls = {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only web links can be opened.');
     await shell.openExternal(url.href);
   },
+  limits: () => limits.current,
   auth: () => account.current,
   signIn: () => account.signIn(),
   speech: () => speech.current,
@@ -172,19 +176,31 @@ async function trustFolder(cwd) {
 const speechDir = () => path.join(app.getPath('userData'), 'speech');
 
 function startEngine() {
+  const claude = { env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE };
+  const quietly = (what) => askQuietly(query, { ...claude, cwd: app.getPath('userData') }, what);
   let asked = false;
   account = new Account((auth) => {
     tell({ type: 'auth', auth });
-    if (auth.state === 'out') asked = false;
+    if (auth.state === 'out') {
+      asked = false;
+      limits.stop();
+    }
     if (auth.state !== 'in' || asked) return;
     asked = true;
-    listModels(query, app.getPath('userData')).then(
-      (models) => engine.setModels(models),
-      (error) => {
-        asked = false;
-        console.error(`Could not list the models: ${error.message}`);
-      },
-    );
+    quietly(async (chat) => {
+      engine.setModels(toModels(await chat.supportedModels()));
+      await limits.start(chat);
+    }).catch((error) => {
+      asked = false;
+      limits.start();
+      console.error(`Could not list the models: ${error.message}`);
+    });
+  });
+  limits = new Limits({
+    quietly,
+    running: () => engine.running(),
+    visible: () => Boolean(win?.isVisible() && !win.isMinimized()),
+    onChange: (current) => tell({ type: 'limits', limits: current }),
   });
   speech = new Speech({ dir: speechDir(), onChange: (state) => tell({ type: 'speech', speech: state }) });
   const chats = new ClaudeChats({
@@ -209,7 +225,7 @@ function startEngine() {
       trash: (item) => trashPatiently((target) => shell.trashItem(target), item),
     },
     chats,
-    options: { env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE },
+    options: claude,
   });
 
   const last = new Map(engine.list().map((agent) => [agent.id, agent.status]));
@@ -219,12 +235,14 @@ function startEngine() {
     const { id, name, status, activity, elsewhere } = event.agent;
     const before = last.get(id);
     last.set(id, status);
+    if (before === 'working' && status !== 'working') limits.look();
     if (status === before || elsewhere || win?.isFocused()) return; // the Claude app speaks for itself
     if (status === 'needs') callOver(id, `${name} needs you`, activity);
     if (status === 'done') callOver(id, `${name} finished`, 'Open it to see the result.');
     if (status === 'error') callOver(id, `${name} stopped`, 'Something went wrong.');
   });
   engine.on('signed-out', () => account.lost());
+  engine.on('limit', (info) => limits.hear(info));
   following = chats.follow({
     onChats: async () => engine.syncChats(await chats.list()),
     onOpen: async () => engine.syncOpen(await chats.open()),
@@ -266,6 +284,7 @@ function createWindow() {
   win.on('focus', () => {
     win.flashFrame(false);
     following?.look();
+    limits?.look();
   });
   // Closed to the tray, it works on in silence. Minimised, the music goes on.
   win.on('hide', () => win.webContents.setAudioMuted(true));
