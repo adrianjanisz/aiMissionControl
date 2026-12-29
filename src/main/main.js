@@ -1,5 +1,5 @@
 import { getSessionInfo, getSessionMessages, listSessions, query, renameSession } from '@anthropic-ai/claude-agent-sdk';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, session, shell, Tray } from 'electron';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { MOST } from '../renderer/picture-kinds.js';
@@ -18,6 +18,7 @@ import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { askQuietly } from './quiet.js';
 import { Saves } from './saves.js';
 import { Speech } from './speech.js';
+import { placeWindow, SMALLEST, WindowState } from './window-state.js';
 
 export const APP_ID = 'AIMissionControl.AgentMap';
 
@@ -279,11 +280,13 @@ function callOver(id, title, content) {
 // ---- Window ----
 
 function createWindow() {
+  const state = new WindowState(path.join(app.getPath('userData'), 'window.json'));
+  const main = screen.getPrimaryDisplay();
+  const screens = [main, ...screen.getAllDisplays().filter(({ id }) => id !== main.id)].map((display) => display.workArea);
   win = new BrowserWindow({
-    width: 1500,
-    height: 920,
-    minWidth: 900,
-    minHeight: 600,
+    ...placeWindow(state.bounds, screens),
+    minWidth: SMALLEST.width,
+    minHeight: SMALLEST.height,
     show: false,
     title: NAME,
     backgroundColor: '#04060a',
@@ -299,7 +302,11 @@ function createWindow() {
       additionalArguments: DEMO ? ['--demo'] : [],
     },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (state.maximised) win.maximize();
+    win.show();
+  });
+  state.follow(win);
   win.on('focus', () => {
     win.flashFrame(false);
     following?.look();

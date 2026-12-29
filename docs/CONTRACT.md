@@ -11,6 +11,7 @@ src/main/       Node side: window, agent engine, saving to disk
   quiet.js      Asks Claude Code something without sending a message
   limits.js     How much of the Claude plan is used, and when to ask for it
   pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
+  window-state.js  Where the window was and how big, kept in window.json in the data folder
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css

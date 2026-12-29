@@ -21,6 +21,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Permissions are the same as in the Claude app. **Auto** runs what it judges lower-risk and rarely asks, **Manual** asks before edits and most commands, **Accept edits** changes files without asking, and **Plan** makes a plan first. Some older models do not have Auto.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
 - Closing the window while agents are working keeps them running in the tray.
+- The window opens where you left it, on the same monitor and at the same size.
 - Chats are saved in `%APPDATA%/AI Mission Control` and carry on after a restart. So does a message you have not sent yet.
 - **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
 - **Delete chat** moves the chat, Claude's memory of it and the folder the app made to the Recycle Bin. A folder you chose yourself is never deleted.
