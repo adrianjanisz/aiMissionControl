@@ -40,6 +40,10 @@ const ICONS = {
   down: [['path', { d: 'M8 3v10M4 9l4 4 4-4' }]],
   send: [['path', { d: 'M8 13V3M4 7l4-4 4 4' }]],
   stop: [['rect', { x: 4, y: 4, width: 8, height: 8, rx: 1, class: 'dot' }]],
+  slash: [
+    ['rect', { x: 2.5, y: 2.5, width: 11, height: 11, rx: 2.5 }],
+    ['path', { d: 'M9.5 5.2l-3 5.6' }],
+  ],
   sound: [
     ['path', { d: 'M2.5 6.2v3.6h2.3L8 12.6V3.4L4.8 6.2z' }],
     ['path', { d: 'M10.4 6a2.9 2.9 0 0 1 0 4M12.3 4a5.7 5.7 0 0 1 0 8' }],

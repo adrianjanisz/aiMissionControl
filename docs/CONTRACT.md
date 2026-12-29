@@ -7,6 +7,7 @@ src/main/       Node side: window, agent engine, saving to disk
   chats.js      Claude Code's own chats on this PC: list, read, rename, which are open, hand over to the Claude app
   claude-app.js What the Claude app says about its chats: titles, archived, older copies
   history.js    Turns one of those into Items
+  commands.js   Claude's "/" commands: which ones to offer, and what to make of their answers
   quiet.js      Asks Claude Code something without sending a message
   limits.js     How much of the Claude plan is used, and when to ask for it
 src/preload.cjs The only door between the two sides (window.bridge)
@@ -59,6 +60,13 @@ interface Model {
   description: string;     // "Most efficient for simpler tasks"
   efforts: Effort[];       // levels it accepts. Empty: no effort control
   older: boolean;          // keep these behind the current ones
+}
+
+interface Command {        // something "/" can do
+  name: string;            // without the "/"
+  description: string;     // one sentence. It can come from a skill, so it is never trusted as HTML
+  hint: string;            // what to write after it: "[name]". '' when nothing
+  aliases: string[];       // other names for the same
 }
 
 interface Limit {          // one limit of the Claude plan
@@ -127,6 +135,7 @@ pickFolder(): Promise<string | null>
 openFolder(id): Promise<void>
 openInClaude(id): Promise<void>      // shows the same chat in the Claude app. Rejects with a sentence for the user
 openLink(url): Promise<void>         // http(s) only, opens in the default browser
+commands(id): Promise<Command[]>      // what "/" can do in this chat's folder. Rejects when Claude Code cannot say
 limits(): Promise<Limit[]>           // empty when not known, so also when signed out. New ones arrive as { type: 'limits', limits }
 auth(): Promise<Auth>
 signIn(): Promise<void>              // opens Claude's own login page in the browser. The app never sees a password
@@ -181,6 +190,18 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.
+
+## Commands
+
+- The list comes from the chat's own process, or else from one that is only opened to ask. It is remembered per folder,
+  because a project can have its own commands. Like in a chat, those only count when the folder is trusted.
+- `commands.js` leaves out what cannot work here: commands that need Claude Code's own screen, and ones that change something
+  this app has a control for. The engine refuses `/model`, `/effort` and `/rename`, since the panel would not notice.
+- A command that Claude Code answers by itself comes with `local_command_source`. That answer becomes an assistant Item. When
+  the command failed or does not exist outside a terminal, it becomes a notice.
+- After `/clear` Claude goes on in a new chat, with a new session id. The agent keeps both ids, so deleting takes both. If the
+  Claude app used the old one too, the agent is only ours from then on: `leftInClaude` says that the old part is still there.
+  What the Claude app then does with the old chat no longer changes this one.
 
 ## Claude limits
 

@@ -29,6 +29,7 @@ export function fakeClaude() {
       setPermissionMode: async (mode) => { if (run.refuse) throw new Error(run.refuse); return { mode }; },
       setModel: async (model) => void run.models.push(model),
       applyFlagSettings: async ({ effortLevel }) => void run.efforts.push(effortLevel),
+      supportedCommands: async () => { if (run.closed) throw new Error('closed'); return run.commands ?? []; },
       close: () => { run.closed = true; ended = true; wake(); },
     });
   }

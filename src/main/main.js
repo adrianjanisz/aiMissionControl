@@ -95,6 +95,7 @@ const calls = {
   setMode: (id, mode) => engine.setMode(text(id, 100), text(mode, 40)),
   markSeen: (id) => engine.markSeen(text(id, 100)),
   models: () => engine.models(),
+  commands: (id) => engine.commands(text(id, 100)),
   setModel: (id, model) => engine.setModel(text(id, 100), text(model, 100)),
   setEffort: (id, effort) => engine.setEffort(text(id, 100), text(effort, 20)),
   hide: (id) => engine.hide(text(id, 100)),

@@ -14,6 +14,24 @@ const MODELS = [
   { value: 'claude-opus-4-6', name: 'Opus 4.6', description: 'For complex work and everyday tasks', efforts: ['low', 'medium', 'high', 'max'], older: true },
 ];
 
+const COMMANDS = [
+  ['compact', 'Shorten what Claude remembers of this chat, to make room', '<optional custom summarization instructions>'],
+  ['clear', 'Start over in this chat. Claude forgets what was said before', '[name]', ['reset', 'new']],
+  ['goal', 'Keep working until what you describe is done'],
+  ['usage', 'Show how much of your plan you have used, and on what', '', ['cost', 'stats']],
+  ['context', 'Show what takes up room in this chat’s memory'],
+  ['code-review', 'Look for bugs in the latest changes', '[low|medium|high|xhigh|max] [--fix] [--comment] [<pr#>|<branch>|<path>]', ['review']],
+  ['security-review', 'Look for security problems in the latest changes'],
+  ['simplify', 'Tidy up the latest changes without changing what they do', '[<target>]'],
+  ['init', 'Write a CLAUDE.md file that explains this project to Claude'],
+  ['recap', 'Sum up this chat in one line'],
+  ['dataviz', 'Create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code…'],
+  ['pdf', 'Do anything with PDF files'],
+  ['docx', 'Create, read, edit, or manipulate Word documents (.docx) or Word templates (.dotx)'],
+  ['xlsx', 'Use this skill any time a spreadsheet file is the primary input or output'],
+  ['morning', 'Render the user’s morning brief as a styled HTML artifact, or set it up as a recurring weekday task'],
+].map(([name, description, hint = '', aliases = []]) => ({ name, description, hint, aliases }));
+
 // What the demo account has used of its plan. One is far enough to stand out.
 const mockLimits = () => {
   const now = Date.now();
@@ -245,6 +263,10 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     rename: async (id, name) => patch(id, { name }),
     setMode: async (id, mode) => patch(id, { mode }),
     models: async () => structuredClone(MODELS),
+    async commands() {
+      await wait(250);
+      return structuredClone(COMMANDS);
+    },
     async setModel(id, model) {
       const efforts = MODELS.find((entry) => entry.value === model).efforts;
       patch(id, { model, effort: nearestEffort(agents.get(id).effort, efforts) });

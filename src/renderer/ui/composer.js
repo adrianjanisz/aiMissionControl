@@ -1,4 +1,5 @@
 // The message box. Each agent keeps its own unsent draft.
+import { createCommands } from './commands.js';
 import { createDictation } from './dictation.js';
 import { button, explain, h, icon } from './dom.js';
 
@@ -8,6 +9,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
   const stop = button({ class: 'btn compose-stop', hidden: true }, icon('stop'), 'Stop');
   const send = h('button', { type: 'submit', class: 'btn primary compose-send', 'aria-label': 'Send', title: 'Send (Enter)' }, icon('send'));
   const error = h('p', { class: 'problem', id: 'compose-error', role: 'alert', hidden: true });
+  const commands = createCommands({ bridge, input, owner: () => id }); // first, so its keys come before Enter sends
   const dictation = createDictation({
     bridge,
     input,
@@ -19,7 +21,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     'form',
     { class: 'compose' },
     error,
-    h('div', { class: 'compose-box' }, input, h('div', { class: 'compose-row' }, hint, stop, dictation.el, send)),
+    h('div', { class: 'compose-box' }, commands.el, input, h('div', { class: 'compose-row' }, hint, stop, commands.opener, dictation.el, send)),
   );
 
   const drafts = new Map(); // agent id -> text
@@ -108,6 +110,7 @@ export function createComposer({ bridge, onSend, onStop, blocked }) {
     },
     setAgent(agentId) {
       dictation.leave();
+      commands.leave();
       id = agentId;
       input.value = drafts.get(agentId) ?? '';
       draw();

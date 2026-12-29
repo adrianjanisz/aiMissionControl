@@ -3,10 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
+import { answerOf, Commands, whyNot } from './commands.js';
 import { isInside } from './deleting.js';
 import { clip, describeTool, requestDetail, resultText } from './describe.js';
 import { itemsFromRows, lastTime, rowsAfter } from './history.js';
 import { nameFromPrompt } from './naming.js';
+import { askQuietly } from './quiet.js';
 
 export const MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 
@@ -33,6 +35,9 @@ const ELSEWHERE = {
 const NO_AUTO = 'Auto does not work with this model.';
 
 const SIGNED_OUT = ['authentication_failed', 'oauth_org_not_allowed'];
+
+/** Whose settings count: always the user's own, and the folder's only when that was agreed to. */
+const sourcesOf = (trusted) => (trusted ? ['user', 'project', 'local'] : ['user']);
 
 const lowerFirst = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 
@@ -73,6 +78,7 @@ export class Engine extends EventEmitter {
   #idleClose;
   #closingTime;
   #models = ONLY_DEFAULT;
+  #commands;
   #watched = null; // id of the agent on screen
 
   /**
@@ -99,6 +105,9 @@ export class Engine extends EventEmitter {
     this.#options = options;
     this.#idleClose = idleClose;
     this.#closingTime = closingTime;
+    this.#commands = new Commands((cwd, trusted) =>
+      askQuietly(query, { ...options, cwd, settingSources: sourcesOf(trusted) }, (chat) => chat.supportedCommands()),
+    );
     for (const saved of saves.loadAgents()) this.#restore(saved);
   }
 
@@ -133,9 +142,17 @@ export class Engine extends EventEmitter {
     }
   }
 
+  /** What "/" can do in this chat. */
+  async commands(id) {
+    const agent = this.#get(id);
+    if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
+    return this.#commands.of(agent.cwd, agent.trusted === true, agent.live?.query);
+  }
+
   /** Without a prompt the chat just opens. Without a name either, the first message will name it. */
   async create({ name = '', prompt = '', cwd = '', mode = 'default', model = '', effort = '' }) {
     const text = prompt.trim();
+    if (whyNot(text)) throw new Error(whyNot(text));
     const known = clip(name.replace(/\s+/g, ' ').trim() || nameFromPrompt(text), 60);
     const title = known || 'New agent';
     if (!MODES.includes(mode)) throw new Error('Unknown permission mode.');
@@ -167,6 +184,7 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const message = String(text).trim();
     if (!message) return;
+    if (whyNot(message)) throw new Error(whyNot(message));
     if (agent.shared && agent.state !== 'working') {
       agent.claiming ??= this.#claim(agent).finally(() => {
         agent.claiming = null;
@@ -303,7 +321,7 @@ export class Engine extends EventEmitter {
     const agent = this.#get(id);
     const made = agent.made && (await this.#disk.isOwn(agent.cwd));
     const shared = [...this.#agents.values()].some((other) => other !== agent && isInside(other.cwd, agent.cwd));
-    return { folder: agent.cwd, made, shared, claude: agent.shared, files: made ? await this.#disk.count(agent.cwd) : 0 };
+    return { folder: agent.cwd, made, shared, claude: agent.shared || agent.leftInClaude, files: made ? await this.#disk.count(agent.cwd) : 0 };
   }
 
   /** Deletes the chat for good, and the folder too if the app made it and the user wants that. */
@@ -317,8 +335,12 @@ export class Engine extends EventEmitter {
 
   async #leave(agent, withFolder) {
     const { made, shared } = await this.removal(agent.id);
-    if (agent.shared) this.syncOpen(await this.#chats.open());
-    if (agent.elsewhere) throw new Error('Claude is still working on it in the Claude app. Stop it there first.');
+    const open = agent.shared || agent.leftInClaude ? await this.#chats.open() : new Map();
+    if (agent.shared) this.syncOpen(open);
+    const before = agent.sessions.filter((id) => id !== agent.sessionId);
+    if (agent.elsewhere || before.some((id) => ['busy', 'waiting'].includes(open.get(id)))) {
+      throw new Error('Claude is still working on it in the Claude app. Stop it there first.');
+    }
     if (withFolder && (!made || shared)) throw new Error('That folder has to stay. Nothing was deleted.');
     const wasLive = agent.live !== null;
     this.#close(agent);
@@ -373,7 +395,8 @@ export class Engine extends EventEmitter {
     const saved = new Set(chats.map((chat) => chat.id));
     for (const chat of chats) {
       const agent = owners.has(chat.id) ? null : owners.get(chat.before.find((id) => owners.has(id)));
-      if (!agent) continue;
+      // After /clear the chat here is a newer one, so what the Claude app does with the old one is no longer about it.
+      if (!agent || (agent.leftInClaude && !chat.before.includes(agent.sessionId))) continue;
       owners.set(chat.id, agent);
       if (agent.state !== 'working' && !agent.claiming) this.#moveOn(agent, chat);
     }
@@ -565,6 +588,7 @@ export class Engine extends EventEmitter {
       archived: false,
       hidden: false, // the user took it off the map
       listed: false, // the Claude app has shown it, so when it no longer does, it was deleted there
+      leftInClaude: false, // the Claude app still has the part from before /clear
       title: '', // the saved chat's own name, and the one it had before it was renamed here
       oldTitle: '',
       appMode: '', // what the Claude app last had it on
@@ -611,6 +635,7 @@ export class Engine extends EventEmitter {
       archived: saved.archived === true,
       hidden: saved.hidden === true,
       listed: saved.listed === true,
+      leftInClaude: saved.leftInClaude === true,
       title: saved.title ?? '',
       oldTitle: saved.oldTitle ?? '',
       // Everything up to then is already in the transcript. An imported one has none until it is read.
@@ -649,6 +674,7 @@ export class Engine extends EventEmitter {
       archived: agent.archived,
       hidden: agent.hidden,
       listed: agent.listed,
+      leftInClaude: agent.leftInClaude,
       title: agent.title,
       oldTitle: agent.oldTitle,
       syncedAt: agent.syncedAt,
@@ -734,7 +760,7 @@ export class Engine extends EventEmitter {
         permissionMode: agent.mode,
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         tools: { type: 'preset', preset: 'claude_code' },
-        settingSources: agent.trusted ? ['user', 'project', 'local'] : ['user'],
+        settingSources: sourcesOf(agent.trusted),
         includePartialMessages: true,
         canUseTool: (tool, toolInput, context) => this.#ask(agent, live, tool, toolInput, context),
         stderr: (text) => {
@@ -877,6 +903,8 @@ export class Engine extends EventEmitter {
       case 'user':
         if (!message.parent_tool_use_id) this.#receiveResults(agent, message);
         return;
+      case 'conversation_reset':
+        return this.#startOver(agent);
       case 'rate_limit_event':
         return this.#receiveLimit(agent, live, message.rate_limit_info);
       case 'result':
@@ -891,6 +919,15 @@ export class Engine extends EventEmitter {
       if (refused) this.#note(agent, 'info', `${NO_AUTO} It asks you first.`);
     }
     if (message.subtype === 'status' && message.status === 'compacting') this.#set(agent, { activity: 'Tidying its memory' });
+    if (message.subtype === 'commands_changed') this.#commands.learn(agent.cwd, agent.trusted === true, message.commands);
+    if (message.subtype === 'local_command_output') this.#answer(agent, message.content);
+    if (message.subtype === 'compact_boundary') {
+      this.#note(agent, 'info', 'Claude shortened what it remembers of this chat, to make room.');
+    }
+    // The "info" ones are for whoever looks into every detail. Other messages only speak of keys in a terminal.
+    if (message.subtype === 'informational' && message.level !== 'info' && message.content) {
+      this.#note(agent, message.level === 'warning' ? 'error' : 'info', message.content);
+    }
     if (message.ambient || message.skip_transcript) return;
     if (message.subtype === 'task_started' && (message.task_type === 'local_agent' || message.subagent_type)) {
       agent.helpers.set(message.task_id, { id: message.task_id, name: clip(message.description, 40), status: 'working' });
@@ -906,6 +943,22 @@ export class Engine extends EventEmitter {
         if (agent.helpers.get(message.task_id) === ended && agent.helpers.delete(message.task_id)) this.#changed(agent);
       }, HELPER_LINGER).unref?.();
     }
+  }
+
+  /** What a command answered without asking a model. */
+  #answer(agent, text, outcome) {
+    if (text?.trim()) this.#put(agent, { id: randomUUID(), ...answerOf(text, outcome), at: Date.now() });
+  }
+
+  /**
+   * After /clear Claude goes on in a new chat, which no other Claude window has. So from here on this one is only ours,
+   * until it is opened in the Claude app again. Its old part still belongs to it.
+   */
+  #startOver(agent) {
+    const apart = agent.shared ? ' The Claude app keeps the old chat, and what you write there no longer shows up here.' : '';
+    if (agent.shared) Object.assign(agent, { shared: false, imported: false, listed: false, title: '', oldTitle: '', leftInClaude: true });
+    this.#note(agent, 'info', `Claude starts over from here. It no longer knows what was said above.${apart}`);
+    this.#saves.saveAgents(this.#saved);
   }
 
   #busy(agent, live, activity) {
@@ -940,13 +993,14 @@ export class Engine extends EventEmitter {
     if (open?.item.text) this.#put(agent, { ...open.item, streaming: false });
   }
 
-  #receiveAssistant(agent, live, { message, error }) {
+  #receiveAssistant(agent, live, { message, error, local_command_source: isLocal, local_command_outcome: outcome }) {
     if (SIGNED_OUT.includes(error)) {
       live.text = null;
       this.#note(agent, 'error', 'Claude is not signed in. Sign in, then send your message again.');
       this.emit('signed-out');
       return;
     }
+    if (isLocal) return this.#answer(agent, message.content.map((block) => block.text ?? '').join('\n'), outcome?.kind);
     for (const block of message.content) {
       if (block.type === 'text' && block.text) {
         // The finished block replaces the one that was streaming, so a dropped piece never sticks.
