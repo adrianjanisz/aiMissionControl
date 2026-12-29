@@ -6,6 +6,7 @@ import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
 import { answerOf, Commands, whyNot } from './commands.js';
 import { MODES as MODE_WORDS } from '../renderer/ui/words.js';
 import { isInside } from './deleting.js';
+import { asked, changeMade, settled } from './changes.js';
 import { clip, describeTool, plainText, requestDetail, resultText } from './describe.js';
 import { Helpers, listed } from './helpers.js';
 import { itemsFromRows, lastTime, rowsAfter, shortened, summaryOf, timeOf } from './history.js';
@@ -1087,7 +1088,7 @@ export class Engine extends EventEmitter {
   /** Steps that were cut off never report back. */
   #endTools(agent) {
     for (const item of this.#items(agent)) {
-      if (item.kind === 'tool' && item.status === 'running') this.#put(agent, { ...item, status: 'error' });
+      if (item.kind === 'tool' && item.status === 'running') this.#put(agent, { ...item, status: 'error', ...settled(item, true) });
     }
   }
 
@@ -1326,21 +1327,21 @@ export class Engine extends EventEmitter {
       } else if (block.type === 'tool_use') {
         const { doing, detail } = describeTool(block.name, block.input, agent.cwd);
         this.#put(agent, {
-          id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: 'running', output: '', at: Date.now(),
+          id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: 'running', output: '', at: Date.now(), ...asked(block.name, block.input),
         });
         this.#busy(agent, live, doing);
       }
     }
   }
 
-  #receiveResults(agent, { message }) {
+  #receiveResults(agent, { message, tool_use_result: result }) {
     if (!Array.isArray(message.content)) return;
     for (const block of message.content) {
       if (block.type !== 'tool_result') continue;
       const item = this.#items(agent).findLast((other) => other.id === block.tool_use_id);
       if (!item) continue;
       const { rest, shown } = splitPictures(block.content, (image) => this.#keep(agent)(image, pictureName(item)));
-      this.#put(agent, { ...item, status: block.is_error ? 'error' : 'ok', output: resultText(rest, OUTPUT_LIMIT), ...shown });
+      this.#put(agent, { ...item, status: block.is_error ? 'error' : 'ok', output: resultText(rest, OUTPUT_LIMIT), ...shown, ...settled(item, block.is_error, changeMade(result)) });
     }
   }
 

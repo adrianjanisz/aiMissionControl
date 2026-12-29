@@ -348,8 +348,11 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
       return seen;
     },
 
-    /** Makes sure an item can be seen, wherever it is, and holds the page there. Its parts, or null when it is gone. */
-    reveal(id) {
+    /**
+     * Makes sure an item can be seen, wherever it is, and holds the page there. whole: also what is behind "Show all".
+     * Its parts, or null when it is gone.
+     */
+    reveal(id, whole = false) {
       if (frame) {
         cancelAnimationFrame(frame);
         flush();
@@ -360,7 +363,7 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
       held = true;
       stuck = false;
       if (at < first || at >= last) redraw(Math.max(0, at - CHUNK / 2), Math.min(blocks.length, at + CHUNK / 2));
-      block.view.reveal?.(id);
+      block.view.reveal?.(id, whole);
       return block.view.parts?.(id) ?? null;
     },
 

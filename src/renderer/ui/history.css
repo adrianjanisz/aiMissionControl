@@ -1,4 +1,4 @@
-/* Looking back in a chat: older messages, search. */
+/* Looking back in a chat: older messages, search, what changed in a file. */
 
 .eh-ui .talk-top {
   display: flex;
@@ -102,4 +102,85 @@
   background-color: #ffb46a;
   color: #1d1105;
   text-decoration: underline 2px;
+}
+
+/* What changed in a file */
+
+.eh-ui .counts {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  margin-top: 3px;
+  font: var(--mono);
+  white-space: nowrap;
+}
+
+.eh-ui .counts .added,
+.eh-ui .line.added .line-sign {
+  color: var(--done);
+}
+
+.eh-ui .counts .removed,
+.eh-ui .line.removed .line-sign {
+  color: #ff8aa3;
+}
+
+.eh-ui .change {
+  margin: 6px 0 0 22px;
+}
+
+/* A step that is still running shows by itself, and is gone again a moment later. */
+.eh-ui .run:not(.open) .change {
+  display: none;
+}
+
+.eh-ui .change-lines {
+  padding: 5px 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--well);
+  font: 400 11.5px/1.6 var(--font-signal);
+  tab-size: 2;
+}
+
+.eh-ui .line {
+  display: flex;
+  padding-right: 8px;
+  color: var(--text-soft);
+  outline-offset: -2px;
+}
+
+.eh-ui .line.added {
+  background: rgb(143 230 184 / 0.1);
+  color: var(--text);
+}
+
+.eh-ui .line.removed {
+  background: rgb(255 82 119 / 0.12);
+  color: var(--text);
+}
+
+.eh-ui .line-sign {
+  flex: none;
+  width: 22px;
+  text-align: center;
+  user-select: none;
+}
+
+.eh-ui .line-text {
+  flex: 1;
+  min-width: 0;
+  min-height: 1.6em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.eh-ui .line-gap {
+  padding: 2px 8px 2px 22px;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.eh-ui .change .step-more {
+  margin-left: 0;
 }

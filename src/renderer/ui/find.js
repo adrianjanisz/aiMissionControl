@@ -50,11 +50,17 @@ export function places(text, needle) {
 /** Whether a step's detail says more than its title. */
 export const hasDetail = (item) => Boolean(item.detail) && !item.title.includes(item.detail);
 
+/** Whether a step's output is worth showing. "The file … has been updated" is not, next to the lines that changed. */
+export const hasOutput = (item) => Boolean(item.output) && !(item.change && item.status === 'ok' && /^(The file|File created)\b.*$/.test(item.output));
+
 /** Everything that can be read in an item, in the order it is on the page. */
 function piecesOf(item) {
   if (item.kind === 'user') return [item.text];
   if (item.kind === 'assistant') return textBlocks(item.text);
-  if (item.kind === 'tool') return [item.title || item.tool, hasDetail(item) ? item.detail : '', item.output];
+  if (item.kind === 'tool') {
+    const changed = item.change?.lines.filter((line) => line.kind !== '…').map((line) => line.text) ?? [];
+    return [item.title || item.tool, hasDetail(item) ? item.detail : '', ...changed, hasOutput(item) ? item.output : ''];
+  }
   return [];
 }
 

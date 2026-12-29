@@ -3,12 +3,14 @@
 // stretch between two of them at a time. Everything is read in slices, so the window never waits for it.
 import { open, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { changeMade } from './changes.js';
 
 const SLICE = 1024 * 1024; // bytes. Taking one apart takes a few ms
 const NEWLINE = 10;
 
 const BREAK = Buffer.from('"compact_boundary"');
 const SUMMARY = Buffer.from('"isCompactSummary":true');
+const EDITS = [Buffer.from('"structuredPatch":['), Buffer.from('"old_source":')]; // the results of steps that changed a file
 
 // The lines a conversation is made of. The others are Claude Code's own bookkeeping, and most of a file.
 const TALK = new Set(['user', 'assistant', 'system', 'attachment', 'progress', 'queue-operation', 'host-row']);
@@ -16,7 +18,8 @@ const TALK = new Set(['user', 'assistant', 'system', 'attachment', 'progress', '
 export class ChatFiles {
   #projects;
   #messages;
-  #maps = new Map(); // chat id -> { file, size, breaks }: how far the file was read, and where it was shortened
+  // chat id -> { file, size, breaks, edits }: how far the file was read, where it was shortened, and where the results of edits are
+  #maps = new Map();
   #looking = new Map(); // chat id -> the look at its file that is going on
 
   /**
@@ -58,7 +61,23 @@ export class ChatFiles {
       rows = await this.#messages(id, lines);
       end = start;
     }
-    return rows;
+    return withChanges(rows, lines);
+  }
+
+  /** Adds what each edit did (`change`) to the newest messages, because the SDK leaves that out. */
+  async withEdits(id, rows) {
+    const { file, edits } = await this.#look(id);
+    const oldest = rows.find((row) => !row.isCompactSummary)?.timestamp ?? '';
+    const lines = [];
+    for (const edit of edits.toReversed()) {
+      if (!edit.line) {
+        const [{ uuid, timestamp, toolUseResult } = {}] = await readLines(file, edit.start, edit.end);
+        edit.line = { uuid, timestamp, change: changeMade(toolUseResult) }; // the rest of it can be whole files
+      }
+      if (edit.line.timestamp < oldest) break;
+      lines.push(edit.line);
+    }
+    return withChanges(rows, lines);
   }
 
   /** The map of a chat's file, with whatever was added since the last time. */
@@ -70,7 +89,7 @@ export class ChatFiles {
   async #survey(id) {
     let map = this.#maps.get(id);
     const now = map && (await stat(map.file).catch(() => null));
-    if (!now || now.size < map.size) map = { file: await this.#find(id), size: 0, breaks: [] };
+    if (!now || now.size < map.size) map = { file: await this.#find(id), size: 0, breaks: [], edits: [] };
     this.#maps.set(id, map);
     await survey(map);
     return map;
@@ -99,6 +118,7 @@ async function survey(map) {
       if (line?.subtype === 'compact_boundary') map.breaks.push({ start: start + from, uuid: line.uuid, summary: '' });
       else if (line?.isCompactSummary && map.breaks.length) map.breaks.at(-1).summary ||= line.uuid;
     }
+    for (const from of linesWith(data, ...EDITS)) map.edits.push({ start: start + from, end: start + data.indexOf(NEWLINE, from) + 1, line: null });
     map.size = start + data.length;
   }
 }
@@ -155,4 +175,13 @@ function parse(data, from, to) {
   } catch {
     return null; // a crash can leave half a line behind
   }
+}
+
+function withChanges(rows, lines) {
+  const byId = new Map(lines.map((line) => [line.uuid, line]));
+  return rows.map((row) => {
+    const line = byId.get(row.uuid);
+    const change = line && (line.change ?? changeMade(line.toolUseResult));
+    return change ? { ...row, change } : row;
+  });
 }

@@ -1,4 +1,5 @@
 // Turns a chat that Claude Code saved into the items the page shows (docs/CONTRACT.md).
+import { asked, settled } from './changes.js';
 import { describeTool, resultText } from './describe.js';
 import { pictureName, splitPictures } from './pictures.js';
 
@@ -48,7 +49,7 @@ function yourWords(row, content = row.message.content) {
 }
 
 /**
- * rows     messages from the SDK's getSessionMessages, oldest first
+ * rows     messages from the SDK's getSessionMessages, oldest first. change: what the step a row is the result of did to a file
  * cwd      the agent's folder, to shorten paths
  * known    (id) => an item that is already shown, so a late result finds its step
  * running  the chat is being worked on, so steps without a result are still going
@@ -71,7 +72,7 @@ export function itemsFromRows(rows, { cwd = '', known = () => undefined, running
           put({ id: `${row.uuid}-${n}`, kind: 'assistant', text: block.text, streaming: false, at });
         } else if (block.type === 'tool_use') {
           const { doing, detail } = describeTool(block.name, block.input, cwd);
-          put({ id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: running ? 'running' : 'error', output: '', at });
+          put({ id: block.id, kind: 'tool', tool: block.name, title: doing, detail, status: running ? 'running' : 'error', output: '', at, ...asked(block.name, block.input) });
         }
       });
       continue;
@@ -88,7 +89,7 @@ export function itemsFromRows(rows, { cwd = '', known = () => undefined, running
         const step = items.get(block.tool_use_id) ?? known(block.tool_use_id);
         if (!step) continue;
         const { rest, shown } = splitPictures(block.content, (image) => keep(image, pictureName(step)));
-        put({ ...step, status: block.is_error ? 'error' : 'ok', output: resultText(rest, OUTPUT_LIMIT), ...shown });
+        put({ ...step, status: block.is_error ? 'error' : 'ok', output: resultText(rest, OUTPUT_LIMIT), ...shown, ...settled(step, block.is_error, row.change) });
       }
       if (content.some((block) => block.type === 'tool_result')) continue;
     }
@@ -100,5 +101,5 @@ export function itemsFromRows(rows, { cwd = '', known = () => undefined, running
       put({ id: row.uuid, kind: 'user', text, ...shown, at });
     }
   }
-  return [...items.values()];
+  return [...items.values()].map((item) => (item.status === 'error' ? { ...item, ...settled(item, true) } : item));
 }

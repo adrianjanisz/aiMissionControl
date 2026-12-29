@@ -98,7 +98,10 @@ export class ClaudeChats {
   changedAt = async (id, cwd) => (await this.#sdk.getSessionInfo(id, { dir: cwd }))?.lastModified ?? 0;
 
   /** What was said since Claude Code last shortened the chat, or all of it. Then it begins with a summary (isCompactSummary). */
-  read = (id, cwd) => this.#sdk.getSessionMessages(id, { dir: cwd });
+  async read(id, cwd) {
+    const rows = await this.#sdk.getSessionMessages(id, { dir: cwd });
+    return this.#files.withEdits(id, rows).catch(() => rows); // what an edit did is nice to have, no more
+  }
 
   /** What was said before that summary, up to the one before it. */
   before = (id, summary) => this.#files.before(id, summary);

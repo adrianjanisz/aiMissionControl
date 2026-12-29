@@ -40,10 +40,33 @@ const mockLimits = () => {
   return [limit('five_hour', '5-hour', 78, 1.4), limit('seven_day', 'Weekly', 31, 61), limit('model Fable', 'Weekly, Fable', 12, 61)];
 };
 
+/** "+new line", "-old line", " kept line" or "…" */
+function change(...lines) {
+  const count = (kind) => lines.filter((line) => line[0] === kind).length;
+  return { added: count('+'), removed: count('-'), lines: lines.map((line) => ({ kind: line[0], text: line.slice(1) })) };
+}
+
+const DRAFT_EDIT = change(
+  ' # The flood of 1927',
+  ' ',
+  '-In 1927 there was a flood and it was very big and it changed a lot of things for many people.',
+  '+The flood of 1927 decided who would own the delta for the next forty years.',
+  ' ',
+  ' ## Before the water',
+  '…',
+  ' The levees were built to a single height, whatever stood behind them.',
+  '-It is important to note that this mattered.',
+  '-In conclusion, the levees mattered a lot.',
+  '+Behind the lowest one stood the poorest towns.',
+  '+',
+  '+> We knew by Friday. Nobody came until Tuesday.',
+);
+const SCRIPT_NEW = change(...Array.from({ length: 120 }, (_, n) => (n % 9 === 8 ? '+' : `+${'  '.repeat(n % 3)}rows.push({ trial: ${n + 1}, volume: ${(24 + (n % 7) / 10).toFixed(1)}, note: "measured at the lower edge of the curve" });`)));
+
 const STEPS = [
   ['Read', 'Reading notes.md', 'notes.md', '42 lines'],
   ['WebSearch', 'Searching the web', 'tidal locking exoplanets', '8 results'],
-  ['Edit', 'Editing draft.md', 'draft.md', '+18 −4'],
+  ['Edit', 'Editing draft.md', 'draft.md', 'The file draft.md has been updated successfully.', DRAFT_EDIT],
   ['Bash', 'Running a command', 'npm test', '14 passed'],
   ['Write', 'Writing summary.md', 'summary.md', '1.2 KB'],
 ];
@@ -153,7 +176,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     items.set(id, [
       { id: uid('i'), kind: 'user', text: `Help me with this: ${name.toLowerCase()}.`, at: now - 9 * MIN },
       { id: uid('i'), kind: 'tool', tool: 'Read', title: 'Reading notes.md', detail: 'notes.md', status: 'ok', output: '42 lines', at: now - 8 * MIN },
-      { id: uid('i'), kind: 'tool', tool: 'Edit', title: 'Editing draft.md', detail: 'draft.md', status: 'ok', output: '+18 −4', at: now - 7 * MIN },
+      { id: uid('i'), kind: 'tool', tool: 'Edit', title: 'Editing draft.md', detail: 'draft.md', status: 'ok', output: 'The file draft.md has been updated successfully.', at: now - 7 * MIN, change: DRAFT_EDIT },
       { id: uid('i'), kind: 'assistant', text: REPLY.join(''), streaming: false, at: now - 6 * MIN },
     ]);
     return id;
@@ -238,6 +261,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       [...EARLIER, ...EARLIER, ...EARLIER].flatMap(([question, answer], n) => [
         { id: uid('i'), kind: 'user', text: question, at: at + n * 9 * MIN },
         { id: uid('i'), kind: 'tool', tool: 'Read', title: 'Reading lab-report.md', detail: 'lab-report.md', status: 'ok', output: '88 lines', at: at + n * 9 * MIN },
+        ...(n % 6 === 3 ? [{ id: uid('i'), kind: 'tool', tool: 'Write', title: 'Writing trials.js', detail: 'tools/trials.js', status: 'ok', output: 'File created successfully at: tools/trials.js', at: at + n * 9 * MIN, change: SCRIPT_NEW }] : []),
         { id: uid('i'), kind: 'assistant', text: answer, streaming: false, at: at + n * 9 * MIN + MIN },
       ]);
     const now = Date.now();
@@ -357,14 +381,14 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     const alive = () => runs.get(id) === run && agents.has(id);
     patch(id, { status: 'working', activity: 'Thinking' });
     await wait(900);
-    for (const [tool, title, detail, output] of STEPS.slice(0, 3)) {
+    for (const [tool, title, detail, output, edit] of STEPS.slice(0, 3)) {
       if (!alive()) return;
       const item = { id: uid('i'), kind: 'tool', tool, title, detail, status: 'running', output: '', at: Date.now() };
       put(id, item);
       patch(id, { activity: title });
       await wait(1400);
       if (!alive()) return;
-      put(id, { ...item, status: 'ok', output });
+      put(id, { ...item, status: 'ok', output, ...(edit && { change: edit }) });
     }
     if (ask && alive()) {
       runs.delete(id);

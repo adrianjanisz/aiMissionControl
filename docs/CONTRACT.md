@@ -16,6 +16,7 @@ src/main/       Node side: window, agent engine, saving to disk
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
   helpers.js    What works beside a conversation: subagents and background commands
+  changes.js    What an edit did to a file, line by line
   older.js      What was said before Claude Code shortened a chat, from its file
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
@@ -121,7 +122,9 @@ type Item =
       // by: who asked, when it was not the user. text is '' when only pictures were sent
   | { id: string; kind: 'assistant'; text: string; streaming: boolean; at: number } // markdown
   | { id: string; kind: 'tool'; tool: string; title: string; detail: string;
-      status: 'running' | 'ok' | 'error'; output: string; pictures?: Picture[]; at: number } // the ones Claude looked at
+      status: 'running' | 'ok' | 'error'; output: string; at: number;
+      pictures?: Picture[];    // the ones Claude looked at
+      change?: Change }        // it edits a file
   | { id: string; kind: 'notice'; tone: 'info' | 'error' | 'divider'; text: string; at: number }; // divider: a line across the chat
 
 interface Picture {        // shown from /picture/<agentId>/<id>
@@ -130,7 +133,16 @@ interface Picture {        // shown from /picture/<agentId>/<id>
   width: number;           // pixels, so there can be room for it before it has loaded
   height: number;
 }
+
+interface Change {
+  added: number;           // lines. True for the whole change, also when `lines` is cut
+  removed: number;
+  lines: { kind: ' ' | '+' | '-' | '…'; text: string }[]; // '…' stands for lines that are left out
+}
 ```
+
+While a step runs, `change` is what Claude asked for. With the result it becomes what was really done, and when the step
+failed it goes away. The SDK leaves that part of a result out of saved chats, so `older.js` takes it from the file.
 
 ## Bridge (`window.bridge`)
 

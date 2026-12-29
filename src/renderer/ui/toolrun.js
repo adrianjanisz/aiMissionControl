@@ -1,5 +1,7 @@
 // A run of tool steps: one line that opens into every step. A step that is still running always shows.
+import { createChange, createCounts } from './change.js';
 import { button, h, icon, setIcon, setText } from './dom.js';
+import { hasDetail, hasOutput } from './find.js';
 import { summarizeSteps } from './words.js';
 
 const OUTPUT_LIMIT = 40_000;
@@ -9,11 +11,13 @@ function createStep(pictures) {
   const mark = h('span', { class: 'step-icon' });
   const title = h('span', { class: 'step-title' });
   const failed = h('span', { class: 'step-failed' }, 'Failed');
+  const counts = createCounts();
+  const change = createChange();
   const detail = h('pre', { class: 'step-detail' });
   const output = h('pre', { class: 'step-output', tabindex: 0 });
   const more = button({ class: 'step-more' });
   const pics = pictures.createShown({ one: [240, 130], few: [160, 96] });
-  const el = h('div', { class: 'step' }, h('div', { class: 'step-head' }, mark, title, failed), detail, output, more, pics.el);
+  const el = h('div', { class: 'step' }, h('div', { class: 'step-head' }, mark, title, counts.el, failed), detail, change.el, output, more, pics.el);
   let shown = null;
   let whole = false;
 
@@ -24,20 +28,20 @@ function createStep(pictures) {
     if (cut) more.textContent = `Show all ${item.output.length.toLocaleString()} characters`;
   }
 
-  function showAll() {
+  more.addEventListener('click', () => {
     whole = true;
     showOutput(shown);
-  }
-
-  more.addEventListener('click', () => {
-    showAll();
     output.focus();
   });
 
   return {
     el,
-    showAll,
-    parts: () => [title, detail, output].filter((part) => !part.hidden),
+    showAll() {
+      whole = true;
+      showOutput(shown);
+      change.showAll();
+    },
+    parts: () => [title, detail, change.lines, output].filter((part) => !part.hidden),
     update(item) {
       if (item === shown) return;
       shown = item;
@@ -45,9 +49,11 @@ function createStep(pictures) {
       setIcon(mark, STEP_ICON[item.status] ?? 'done');
       setText(title, item.title || item.tool);
       failed.hidden = item.status !== 'error';
-      detail.hidden = !item.detail || item.title.includes(item.detail);
+      detail.hidden = !hasDetail(item);
       setText(detail, item.detail);
-      output.hidden = !item.output;
+      counts.set(item.change?.added ?? 0, item.change?.removed ?? 0);
+      change.set(item.change);
+      output.hidden = !hasOutput(item);
       showOutput(item);
       pics.update(item);
     },
@@ -58,7 +64,8 @@ function createStep(pictures) {
 export function createToolRun(block, pictures) {
   const label = h('span', { class: 'run-label' });
   const failed = h('span', { class: 'run-failed' });
-  const head = button({ class: 'run-head' }, icon('chevron'), label, failed);
+  const counts = createCounts();
+  const head = button({ class: 'run-head' }, icon('chevron'), label, counts.el, failed);
   const body = h('div', { class: 'run-steps' });
   const row = pictures.createRow();
   const el = h('div', { class: 'run' }, head, row.el, body);
@@ -72,6 +79,8 @@ export function createToolRun(block, pictures) {
     head.setAttribute('aria-expanded', String(block.open));
     el.classList.toggle('open', block.open);
     if (finished.length) setText(label, summarizeSteps(finished));
+    const sum = (which) => finished.reduce((total, item) => total + (item.change?.[which] ?? 0), 0);
+    counts.set(sum('added'), sum('removed'));
     failed.hidden = errors === 0;
     setText(failed, `${errors} failed`);
 
@@ -101,10 +110,10 @@ export function createToolRun(block, pictures) {
     el,
     update,
     parts: (id) => steps.get(id)?.parts(),
-    reveal(id) {
+    reveal(id, whole) {
       block.open = true;
       update();
-      steps.get(id).showAll();
+      if (whole) steps.get(id).showAll();
     },
   };
 }

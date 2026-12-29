@@ -1,8 +1,8 @@
 // Marks words on the page without touching the page itself: the browser paints them (CSS Custom Highlight API).
 import { GAP, fold, places } from './find.js';
 
-const LEFT_OUT = '.sr, .code-bar, svg';
-const BLOCK = 'p, li, h3, h4, h5, h6, th, td, pre, .md';
+const LEFT_OUT = '.sr, .code-bar, .line-sign, .line-gap, svg';
+const BLOCK = 'p, li, h3, h4, h5, h6, th, td, pre, .line, .md';
 
 /** The words in an element, and the text nodes they come from. Paragraphs, points and cells are kept apart. */
 function wordsOf(el) {

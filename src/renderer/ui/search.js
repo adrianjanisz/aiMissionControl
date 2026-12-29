@@ -74,8 +74,10 @@ export function createSearch({ store, transcript, onClose }) {
     draw();
     paint();
     if (!spot) return;
-    const parts = transcript.reveal(spot.id);
-    const found = parts ? rangesOf(parts, finder.needle) : [];
+    const placesIn = (parts) => (parts ? rangesOf(parts, finder.needle) : []);
+    let found = placesIn(transcript.reveal(spot.id));
+    const item = items().find((other) => other.id === spot.id);
+    if (found.length < finder.count(item)) found = placesIn(transcript.reveal(spot.id, true)); // some of it is behind "Show all"
     if (found.length) transcript.bring(found[Math.min(spot.n, found.length - 1)]);
   }
 
