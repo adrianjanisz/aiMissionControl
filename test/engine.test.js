@@ -421,6 +421,7 @@ test('a folder keeps its name once it is in use, and a chosen name is never repl
   assert.equal(find(own.id).name, 'Fix the tests');
   assert.equal(find(own.id).cwd, chosen);
 });
+
 test('it is known since when a turn and what it does now are going on', async () => {
   const { engine, runs } = setup();
   const agent = () => engine.list()[0];
@@ -438,4 +439,34 @@ test('it is known since when a turn and what it does now are going on', async ()
   assert.deepEqual([agent().busySince, agent().activitySince], [0, 0]);
   engine.shutdown();
   assert.deepEqual([0, 9_900, 760_000, 3_725_000, -5].map(ticking), ['0:00', '0:09', '12:40', '1:02:05', '0:00']);
+});
+
+test('Claude starts while a message is being written, and gets it when it is sent', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
+  const { engine, runs } = setup({ dir, makeFolder: async (name) => path.join(dir, name) });
+  mkdirSync(path.join(dir, 'Essay'));
+  const { id } = await engine.create({ name: 'Essay' });
+  engine.prepare(id);
+  engine.prepare(id);
+  assert.equal(runs.length, 1);
+  await tick();
+  assert.deepEqual(runs[0].received, []);
+  assert.equal(engine.list()[0].status, 'idle');
+  await engine.send(id, 'Write it');
+  await tick();
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].received, ['Write it']);
+  engine.shutdown();
+});
+
+test('Claude does not start early for a chat whose folder can still get another name, or has none', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'eh-test-'));
+  const { engine, runs } = setup({ dir, makeFolder: async (name) => path.join(dir, name) });
+  mkdirSync(path.join(dir, 'New agent'));
+  const { id } = await engine.create({});
+  engine.prepare(id);
+  const other = await engine.create({ name: 'Gone' });
+  engine.prepare(other.id);
+  assert.equal(runs.length, 0);
+  engine.shutdown();
 });

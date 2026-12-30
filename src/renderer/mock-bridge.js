@@ -457,6 +457,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       put(id, { id: uid('i'), kind: 'user', text, pictures: kept(pictures), at: Date.now() });
       if (!runs.has(id)) turn(id);
     },
+    prepare: async () => {},
     draft: async (id) => structuredClone(drafts.get(id) ?? { text: '', pictures: [] }),
     saveDraft: async (id, { text, pictures }) => void drafts.set(id, { text, pictures: kept(pictures) }),
     async addPicture(_id, { name, data }) {

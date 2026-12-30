@@ -66,6 +66,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
       return bridge.send(id, text, pictures);
     },
     onStop: (id) => bridge.interrupt(id),
+    // Claude takes a moment to start, so that happens while you write. When it fails, sending says why.
+    onWrite: (id) => bridge.prepare(id).catch(() => {}),
   });
   const helpers = createHelpers({
     store,

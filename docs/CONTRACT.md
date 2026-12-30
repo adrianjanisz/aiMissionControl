@@ -163,6 +163,9 @@ create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
 send(id, text, pictures?: string[]): Promise<void>
   // while working, the message is queued for the agent. Rejects while `elsewhere` is set. pictures are ids from addPicture, at
   // most 20, and text may be '' when there is one
+prepare(id): Promise<void>
+  // a message for this agent is being written, so Claude can start already. Nothing is sent, and it does nothing when Claude
+  // is running or something has to be asked first
 addPicture(id, { name, data: ArrayBuffer }): Promise<Picture> // for the next message. PNG, JPEG, GIF or WebP
 removePicture(id, pictureId): Promise<void> // one that was not sent after all
 draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden

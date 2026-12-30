@@ -110,6 +110,7 @@ const calls = {
       effort: optional(request?.effort, 20),
     }),
   send: (id, message, sent) => engine.send(text(id, 100), text(message, 200_000), pictureIds(sent)),
+  prepare: (id) => (account.current.state === 'in' ? engine.prepare(text(id, 100)) : undefined),
   addPicture(id, picture) {
     if (!(picture?.data instanceof ArrayBuffer)) throw new Error('That is not a picture.');
     return engine.addPicture(text(id, 100), { name: optional(picture.name, 300), data: picture.data });

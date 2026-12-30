@@ -5,7 +5,10 @@ import { createDictation } from './dictation.js';
 import { button, explain, h, icon } from './dom.js';
 import { createDrafts } from './drafts.js';
 
-export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
+const FRESH = 4 * 60_000; // ms. Claude stays ready a little longer than this
+
+/** onWrite(id): a message for this agent is being written. Called once, and again after a while */
+export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocked }) {
   const input = h('textarea', { class: 'compose-input', rows: 1, 'aria-label': 'Message', 'aria-describedby': 'compose-hint compose-error' });
   const hint = h('span', { class: 'compose-hint', id: 'compose-hint' });
   const stop = button({ class: 'btn compose-stop', hidden: true }, icon('stop'), 'Stop');
@@ -17,7 +20,10 @@ export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
     input,
     owner: () => id,
     deliver: (agentId, change) => setDraft(agentId, { text: change(drafts.get(agentId).text) }),
-    onChange: () => draw(),
+    onChange() {
+      if (dictation.active) writing();
+      draw();
+    },
   });
   const drafts = createDrafts({ bridge, onLoad: (agentId) => agentId === id && show() });
   const attachments = createAttachments({ bridge, drafts, viewer, onChange: () => draw() });
@@ -33,6 +39,7 @@ export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
   let id = null;
   let locked = false; // the Claude app is working on this chat
   let typedAt = 0;
+  const written = new Map(); // agent id -> when onWrite was last called for it
   const onceReady = new Set(); // agents whose message goes as soon as its pictures are ready
 
   function draw() {
@@ -49,6 +56,12 @@ export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
     if (input.value !== text) input.value = text;
     attachments.draw();
     draw();
+  }
+
+  function writing() {
+    if (locked || Date.now() - (written.get(id) ?? 0) < FRESH) return;
+    written.set(id, Date.now());
+    onWrite(id);
   }
 
   function setDraft(agentId, changes) {
@@ -76,6 +89,7 @@ export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
     }
     problems.delete(to);
     attachments.clearProblem(to);
+    written.set(to, Date.now());
     await drafts.whileSending(to, async () => {
       setDraft(to, { text: '', pictures: [] });
       try {
@@ -91,6 +105,7 @@ export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
   input.addEventListener('input', () => {
     typedAt = performance.now();
     drafts.set(id, { text: input.value });
+    if (input.value.trim()) writing();
     problems.delete(id);
     attachments.clearProblem(id);
     draw();
@@ -132,6 +147,7 @@ export function createComposer({ bridge, viewer, onSend, onStop, blocked }) {
       attachments.forget(agentId);
       drafts.forget(agentId);
       problems.delete(agentId);
+      written.delete(agentId);
     },
     setAgent(agentId) {
       dictation.leave();

@@ -259,6 +259,20 @@ export class Engine extends EventEmitter {
     if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
   }
 
+  /**
+   * Starts Claude for this chat while the message is still being written, because that takes a moment. Nothing is sent.
+   * Only when nothing has to be asked or decided first, and never for a chat that is still without a name: its folder
+   * can change with the first message.
+   */
+  prepare(id) {
+    const agent = this.#get(id);
+    if (agent.live) return this.#rest(agent, agent.live); // it waits a while longer
+    const busy = agent.closing || agent.claiming || agent.leaving || agent.elsewhere || agent.state === 'working';
+    if (busy || agent.trusted === null || (agent.unnamed && agent.made) || !existsSync(agent.cwd)) return;
+    agent.live = this.#start(agent);
+    this.#rest(agent, agent.live);
+  }
+
   /** Before a chat that other Claude windows also use goes on here. */
   async #claim(agent) {
     if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
