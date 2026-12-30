@@ -51,7 +51,6 @@
   display: grid;
   grid-template-columns: minmax(0, auto);
   justify-items: center;
-  max-width: 220px;
   padding: 4px 8px 5px;
   border-radius: 6px;
   color: var(--text);
@@ -86,6 +85,24 @@
 .space-label-text {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A long name goes on two lines. labels.js says how wide those are, and where the first one begins. */
+.is-long .space-label-text {
+  width: var(--wide);
+  overflow-wrap: anywhere;
+  text-indent: var(--indent);
+  text-wrap: balance;
+}
+
+.is-long .space-label-mark {
+  top: var(--mark-up);
+  left: var(--mark-in);
+  margin-right: calc(-1 * var(--indent));
+}
+
+.space-label > :is(.space-label-folder, .space-label-activity) {
+  max-width: 204px;
 }
 
 .space-label-activity {
@@ -125,8 +142,23 @@
 }
 
 /* The last resort in a crowd: a name cut short beats a world without one. */
+.space-label.is-cut {
+  max-width: 220px;
+}
+
 .space-label.is-tiny {
   max-width: 128px;
+}
+
+.space-label.is-cut .space-label-text {
+  width: auto;
+  text-indent: 0;
+  text-wrap: nowrap;
+}
+
+.space-label.is-cut .space-label-mark {
+  inset: 0;
+  margin-right: 0;
 }
 
 .space-label:hover .space-label-name .space-label-text,

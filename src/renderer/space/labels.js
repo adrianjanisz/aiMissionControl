@@ -4,11 +4,20 @@
 import { STATUS_WORDS, helperWords } from './palette.js';
 import { isCovered } from './pick.js';
 
-// How much a label says: all of it (name, folder, activity), the name alone, or the name cut short when it is that or no label at all.
-const FULL = 0, SLIM = 1, TINY = 2;
-const TINY_WIDTH = 128; // as .is-tiny in space.css
+// How much a label says: all of it (name, folder, activity), the name alone, or the name cut short when it is that or no
+// label at all: first to one line, then to a short one.
+const FULL = 0, SLIM = 1, CUT = 2, TINY = 3;
+const WORTH = [0, 5, 20, 900]; // how bad the best place must be before a label says that little
+const LINE = 204;       // a longer name goes on two lines
+const WIDE = 260;       // which are at most this long
+const LETTERS = 19;     // the height of one
+const MARK_GAP = 7;     // between the status mark and the name
+const CUT_WIDTH = 220;  // as .is-cut in space.css
+const TINY_WIDTH = 128; // as .is-tiny
 const GAP = 6;          // free space kept around every label
 const HOLD = 14;        // decisions a label stands by its side for; after that it may drift back to a better one
+const PATIENCE = 9;     // decisions there must be room for more before a label says more
+const SPARE = 10;       // and that much more room than it takes, or it would soon have to go back
 const SETTLE = 0.11;    // seconds between layout decisions; positions follow every frame
 const PLACES = ['below', 'above', 'right', 'left', 'low', 'high'];
 const MOON_PLACES = 4;  // the first of those
@@ -51,7 +60,10 @@ export class Labels {
     this.items = new Set();
     // Widths change when the fonts arrive.
     this.remeasure = () => {
-      for (const label of this.items) for (const one of [label, ...label.moons]) one.stale = true;
+      for (const label of this.items) {
+        label.rewrap = true;
+        for (const one of [label, ...label.moons]) one.stale = true;
+      }
     };
     document.fonts.addEventListener('loadingdone', this.remeasure);
     this.order = []; // reused every pass
@@ -77,12 +89,12 @@ export class Labels {
     folder.append(folderIcon(), where);
     button.append(name, folder, activity);
     const label = {
-      id: agent.id, button, text, activity, folder, where, moons: [],
+      id: agent.id, button, head: name, mark, text, activity, folder, where, moons: [],
       name: null, doing: null, status: null, cwd: null, withFolder: true,
       x: 0, y: 0, radius: 0, reach: 0, grip: 0, depth: 0, solid: false, strength: 1, // set by the scene every frame
       shown: false, urgent: false, subject: false, aside: false, tight: false,
-      fullWidth: 0, fullHeight: 0, slimWidth: 0, slimHeight: 0, stale: true,
-      place: 0, held: 0, size: FULL, fits: true, dx: 0, dy: 0, atX: 0, atY: 0,
+      fullWidth: 0, fullHeight: 0, slimWidth: 0, slimHeight: 0, cutHeight: 0, wraps: false, indent: 0, stale: true, rewrap: true,
+      place: 0, held: 0, size: FULL, fits: true, roomy: 0, dx: 0, dy: 0, atX: 0, atY: 0,
       left: NaN, top: NaN, opacity: -1, visible: null, wasSize: null, wasAside: null, wasSubject: null, hot: false, wasHot: false, fresh: true,
     };
     button.addEventListener('click', () => this.onSelect(label.id));
@@ -97,13 +109,18 @@ export class Labels {
   write(label, agent, withFolder = true) {
     const doing = agent.activity || '';
     if (label.name === agent.name && label.doing === doing && label.status === agent.status && label.cwd === agent.cwd && label.withFolder === withFolder) return;
-    if (label.name !== agent.name) label.text.textContent = agent.name;
+    if (label.name !== agent.name) {
+      label.text.textContent = agent.name;
+      label.rewrap = true;
+    }
     if (label.doing !== doing) label.activity.textContent = doing;
-    if (label.status !== agent.status) label.button.dataset.status = agent.status;
+    if (label.status !== agent.status) {
+      label.button.dataset.status = agent.status;
+      label.rewrap = true; // another mark, and bold letters for one that needs you
+    }
     const place = folderName(agent.cwd);
     label.where.textContent = place;
     label.folder.hidden = place === '' || !withFolder;
-    label.button.title = agent.cwd ?? '';
     label.withFolder = withFolder;
     label.cwd = agent.cwd;
     label.name = agent.name;
@@ -111,7 +128,14 @@ export class Labels {
     label.status = agent.status;
     label.urgent = agent.status === 'needs';
     label.stale = true;
+    this.explain(label);
     label.button.setAttribute('aria-label', [agent.name, STATUS_WORDS[agent.status] ?? agent.status, doing, place && `folder ${place}`].filter(Boolean).join(', '));
+  }
+
+  /** What the pointer finds out: the folder's whole path, and the name when that is cut short. */
+  explain(label) {
+    const title = [label.wasSize >= CUT && label.name, label.cwd].filter(Boolean).join('\n');
+    if (label.button.title !== title) label.button.title = title;
   }
 
   remove(label) {
@@ -178,17 +202,16 @@ export class Labels {
 
   /** coreX and coreY are where the hole's label belongs. coreAlways: keep it up when there is nothing else to click. */
   update(dt, { width, height, inset, coreX, coreY, coreOn, coreAlways }) {
-    right = width - EDGE;
+    right = width - inset - EDGE;
     this.measure();
     this.since += dt;
     const decide = this.since > SETTLE;
     if (decide) {
       this.since = 0;
-      this.arrange(width, height);
+      this.arrange(height);
     }
     const ease = 1 - Math.exp(-dt * 9);
     for (const label of this.items) this.move(label, ease, width, height);
-    right = width - inset - EDGE;
     if (decide) this.nameMoons(height);
     for (const label of this.items) for (const tag of label.moons) this.moveMoon(tag, label, height);
 
@@ -207,18 +230,51 @@ export class Labels {
 
   /** Reads sizes only after words changed, all at once, so the page lays out at most once. */
   measure() {
-    let any = false;
-    for (const label of this.items) if (label.stale) { label.button.classList.remove('is-slim', 'is-tiny'); any = true; }
-    if (!any) return;
-    for (const label of this.items) {
-      if (!label.stale) continue;
+    const stale = [];
+    for (const label of this.items) if (label.stale) { label.button.classList.remove('is-slim', 'is-cut', 'is-tiny'); stale.push(label); }
+    if (!stale.length) return;
+    this.wrap(stale.filter((label) => label.rewrap));
+    for (const label of stale) {
       label.fullWidth = label.button.offsetWidth;
       label.fullHeight = label.button.offsetHeight;
       label.slimWidth = Math.min(label.fullWidth, label.text.parentElement.offsetWidth + 22);
       label.slimHeight = label.fullHeight - label.activity.offsetHeight - label.folder.offsetHeight;
+      label.cutHeight = label.slimHeight - label.text.offsetHeight + LETTERS;
       label.wasSize = FULL;
       label.stale = false;
     }
+  }
+
+  /**
+   * Puts long names on two lines of about the same length. A box that wraps its text stays as wide as it may be, so it
+   * is told how wide the lines came out. Only the words decide, so a name never goes from one line to two by itself.
+   */
+  wrap(labels) {
+    if (!labels.length) return;
+    for (const { head } of labels) for (const side of ['--wide', '--indent', '--mark-in', '--mark-up']) head.style.removeProperty(side);
+    for (const { head } of labels) head.classList.remove('is-long');
+    const sizes = labels.map(({ text, mark }) => ({ wide: text.offsetWidth, mark: mark.offsetWidth }));
+    const long = [];
+    labels.forEach((label, n) => {
+      const { wide, mark } = sizes[n];
+      label.rewrap = false;
+      label.wraps = wide > (label.urgent ? LINE * 1.05 : LINE); // bold letters alone are no reason for a second line
+      if (!label.wraps) return;
+      label.head.classList.add('is-long');
+      label.indent = mark && mark + MARK_GAP;
+      label.head.style.setProperty('--wide', `${wide > WIDE ? WIDE : LINE}px`);
+      label.head.style.setProperty('--indent', `${label.indent}px`);
+      long.push(label);
+    });
+    const found = long.map(({ text }) => linesOf(text));
+    long.forEach(({ head, indent }, n) => {
+      const widths = found[n].map((line, k) => line.right - line.left + (k ? 0 : indent));
+      const wide = Math.ceil(Math.max(...widths)) + 1;
+      head.style.setProperty('--wide', `${wide}px`);
+      // The status mark stays beside the first word.
+      head.style.setProperty('--mark-in', `${(wide - widths[0]) / 2}px`);
+      head.style.setProperty('--mark-up', `${((1 - widths.length) * LETTERS) / 2}px`);
+    });
   }
 
   /** The same for one moon, when it is about to show. */
@@ -235,7 +291,7 @@ export class Labels {
   }
 
   /** Chooses a side for every label, the most important first. */
-  arrange(width, height) {
+  arrange(height) {
     const { order } = this;
     order.length = 0;
     for (const label of this.items) {
@@ -247,27 +303,47 @@ export class Labels {
     order.sort(byImportance);
     for (let n = 0; n < order.length; n++) {
       const label = order[n];
-      const last = label.slimWidth > TINY_WIDTH ? TINY : SLIM;
-      const loyalty = label.fresh ? 0 : label.held < HOLD ? 1.6 : 0.3;
-      let best = -1, bestCost = Infinity, bestSize = FULL;
-      for (let size = FULL; size <= last && bestCost > (size === TINY ? 900 : 5); size++) {
-        for (let k = 0; k < PLACES.length; k++) {
-          let cost = k * 0.5 + size * 4 - (k === label.place ? loyalty : 0);
-          setBox(label, k, size);
-          if (slid && (k === 2 || k === 3)) cost += 10; // it now lies over its own world
-          if (box.x < 8 || box.x + box.w > width - 8 || box.y < 44 || box.y + box.h > height - 6) cost += 12;
-          for (let m = 0; m < n && cost < bestCost; m++) if (order[m].fits && hits(order[m])) cost += 1000;
-          for (let m = 0; m < order.length && cost < bestCost; m++) if (m !== n) cost += covers(order[m]);
-          if (cost < bestCost) { bestCost = cost; best = k; bestSize = size; }
-        }
+      const last = label.wraps || label.slimWidth > TINY_WIDTH ? TINY : SLIM;
+      let { cost, place, size } = NOWHERE;
+      if (label.fresh) ({ cost, place, size } = this.choose(label, n, FULL, last, 0, height));
+      else {
+        const now = label.fits ? Math.min(label.size, last) : last + 1;
+        if (now <= last) ({ cost, place, size } = this.choose(label, n, now, last, 0, height));
+        // Saying less happens at once. Saying more waits until there is room to stay that way, or words would come and go.
+        const more = now > FULL ? this.choose(label, n, FULL, now - 1, SPARE, height) : NOWHERE;
+        label.roomy = more.cost < cost ? label.roomy + 1 : 0;
+        if (label.roomy > PATIENCE) ({ cost, place, size } = more);
       }
-      label.held = best === label.place ? label.held + 1 : 0;
-      label.place = best;
-      label.size = bestSize;
-      label.fits = bestCost < 900;
-      setBox(label, best, bestSize);
+      label.fits = cost < 900;
+      if (place < 0) continue;
+      label.held = place === label.place ? label.held + 1 : 0;
+      label.place = place;
+      label.size = size;
+      setBox(label, place, size);
       label.boxX = box.x; label.boxY = box.y; label.boxW = box.w; label.boxH = box.h;
     }
+  }
+
+  /** The best side for label number n, saying as much as `first` or as little as `last`, with so much room to spare. */
+  choose(label, n, first, last, room, height) {
+    const { order } = this;
+    const loyalty = label.fresh ? 0 : label.held < HOLD ? 1.6 : 0.3;
+    const best = { cost: Infinity, place: -1, size: first };
+    spare = room;
+    for (let size = first; size <= last && (size === first || best.cost > WORTH[size]); size++) {
+      if (size === CUT && !label.wraps) continue; // it is on one line already
+      for (let k = 0; k < PLACES.length; k++) {
+        let cost = k * 0.5 + size * 4 - (k === label.place ? loyalty : 0);
+        setBox(label, k, size);
+        if (slid && (k === 2 || k === 3)) cost += 10; // it now lies over its own world
+        if (box.x < EDGE - 2 || box.x + box.w > right + 2 || box.y < 44 + spare || box.y + box.h > height - 6 - spare) cost += 24;
+        for (let m = 0; m < n && cost < best.cost; m++) if (order[m].fits && hits(order[m])) cost += 1000;
+        for (let m = 0; m < order.length && cost < best.cost; m++) if (m !== n) cost += covers(order[m]);
+        if (cost < best.cost) { best.cost = cost; best.place = k; best.size = size; }
+      }
+    }
+    spare = 0;
+    return best;
   }
 
   /** Which moons of the open chat have room for their name. */
@@ -354,7 +430,9 @@ export class Labels {
     if (label.size !== label.wasSize) {
       label.wasSize = label.size;
       label.button.classList.toggle('is-slim', label.size !== FULL);
+      label.button.classList.toggle('is-cut', label.size >= CUT);
       label.button.classList.toggle('is-tiny', label.size === TINY);
+      this.explain(label);
     }
     if (label.aside !== label.wasAside) { label.wasAside = label.aside; label.button.classList.toggle('is-aside', label.aside); }
     if (label.hot !== label.wasHot) { label.wasHot = label.hot; label.button.classList.toggle('is-hovered', label.hot); }
@@ -375,14 +453,30 @@ function byImportance(a, b) {
   return (b.subject - a.subject) || (b.urgent - a.urgent) || (b.tight - a.tight) || a.depth - b.depth;
 }
 
+/** Where each line of a text begins and ends. */
+function linesOf(text) {
+  const words = document.createRange();
+  words.selectNodeContents(text);
+  const lines = [];
+  for (const { top, left, right } of words.getClientRects()) {
+    const line = lines.at(-1);
+    if (line && Math.abs(top - line.top) < LETTERS / 2) Object.assign(line, { left: Math.min(line.left, left), right: Math.max(line.right, right) });
+    else lines.push({ top, left, right });
+  }
+  return lines;
+}
+
 const box = { x: 0, y: 0, w: 0, h: 0 };
 const EDGE = 10;
-let right = 0; // of the window, less the margin
+let right = 0; // of what the panel leaves free, less the margin
 let slid = false; // did setBox have to push the box inwards?
+let spare = 0; // pixels to keep free around the box being tried, besides the usual gap
+const NOWHERE = { cost: Infinity, place: -1, size: TINY };
 
 function setBox(label, place, size) {
-  const w = size === FULL ? label.fullWidth : size === SLIM ? label.slimWidth : Math.min(label.slimWidth, TINY_WIDTH);
-  const h = size === FULL ? label.fullHeight : label.slimHeight;
+  const short = size === CUT ? CUT_WIDTH : TINY_WIDTH;
+  const w = size === FULL ? label.fullWidth : size === SLIM ? label.slimWidth : label.wraps ? short : Math.min(label.slimWidth, short);
+  const h = size === FULL ? label.fullHeight : size === SLIM ? label.slimHeight : label.cutHeight;
   box.w = w;
   box.h = h;
   const { x, y, reach } = label;
@@ -402,13 +496,14 @@ function setBox(label, place, size) {
 
 /** Does the box being tried touch a label that already has its place? */
 function hits(other) {
-  return box.x < other.boxX + other.boxW + GAP && box.x + box.w + GAP > other.boxX
-    && box.y < other.boxY + other.boxH + GAP && box.y + box.h + GAP > other.boxY;
+  const gap = GAP + spare;
+  return box.x < other.boxX + other.boxW + gap && box.x + box.w + gap > other.boxX
+    && box.y < other.boxY + other.boxH + gap && box.y + box.h + gap > other.boxY;
 }
 
 /** Covering another world is allowed, but not liked. */
 function covers(other) {
-  const r = other.reach * 0.72;
+  const r = other.reach * 0.72 + spare;
   const dx = Math.max(box.x - other.x, 0, other.x - box.x - box.w);
   const dy = Math.max(box.y - other.y, 0, other.y - box.y - box.h);
   return dx * dx + dy * dy < r * r ? (other.urgent ? 14 : 9) : 0;

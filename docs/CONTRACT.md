@@ -437,3 +437,6 @@ createUI({ root, store, bridge }) => {
 The page is never smaller than 600 by 400 CSS pixels: the smallest window at 150%. `ui/tight.css` keeps everything within reach there.
 
 Tokens live in `theme.css`. Status colours are the same in the scene and the panel, and status is never shown by colour alone.
+
+Names on the map are whole, on two lines when they are long. `space/labels.js` only shortens them where it is crowded: a label says
+less at once, and more only after there has been room for that for a moment, so nothing flickers.
