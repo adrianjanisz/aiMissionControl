@@ -26,6 +26,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - **Ctrl+F** searches the open chat: what you wrote, what Claude wrote, and the steps it took with their output. Enter goes to the next place, Shift+Enter to the one before.
 - Closing the window while agents are working keeps them running in the tray. That includes helpers and commands Claude left running in the background: the chat stays open until they are done, and then Claude tells you how it went.
 - While an agent works you see for how long, and how long it has been at the same thing. When there is no connection or Claude is busy, it says so and keeps trying for a few minutes.
+- The ring next to the model shows how full Claude's memory of the chat is. When it is full, Claude shortens the older part to a summary. Send `/compact` to do that at a moment of your choosing.
 - **Stop** ends what Claude is doing right now. What runs in the background goes on.
 - Helpers and background commands are listed above the message box. Click one to see what it has done so far, or stop just that one.
 - While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.

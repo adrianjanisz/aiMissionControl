@@ -41,6 +41,19 @@ export function ticking(ms) {
   return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(seconds % 60)}`;
 }
 
+/** How full Claude's memory of a chat is, 0 to 100. A chat can go a little over before Claude gets to it. */
+export const memoryShare = ({ used, room }) => Math.min(100, Math.round((used / room) * 100));
+
+export const memoryLevel = (share) => (share >= 90 ? 'high' : share >= 75 ? 'warm' : 'normal');
+
+export function memoryWords(memory) {
+  const share = memoryShare(memory);
+  const then = memory.shortens
+    ? 'When it is full, Claude shortens the older part to a summary. To do that now, send /compact'
+    : 'When it is full, send /compact to go on';
+  return `Claude’s memory of this chat is ${share}% full. ${then}`;
+}
+
 /** The same choices, words and order as in the Claude app. */
 export const MODES = [
   { value: 'auto', label: 'Auto', about: 'Runs what it judges lower-risk, blocks the rest, rarely asks' },

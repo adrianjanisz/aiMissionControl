@@ -662,7 +662,7 @@ export class Engine extends EventEmitter {
   #moveOn(agent, chat) {
     const cut = agent.helpers.running;
     this.#close(agent);
-    Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0 });
+    Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0, memory: null });
     if (agent.imported) Object.assign(agent, { items: [], loaded: false, past: null });
     this.#sayCut(agent, cut);
     this.#changed(agent, chat.updatedAt);
@@ -824,6 +824,7 @@ export class Engine extends EventEmitter {
       activity: '',
       busySince: 0, // when this turn began, and what it is doing now
       activitySince: 0,
+      memory: null, // how much of the chat Claude has in mind, see Memory in docs/CONTRACT.md. Not known before its first reply here
       items: null, // read from disk when first needed
       pendings: new Map(),
       helpers: null,
@@ -885,6 +886,7 @@ export class Engine extends EventEmitter {
       // Everything up to then is already in the transcript. An imported one has none until it is read.
       syncedAt: saved.imported ? 0 : (saved.syncedAt ?? saved.updatedAt ?? 0),
       draft: { text: saved.draft?.text ?? '', pictures: saved.draft?.pictures ?? [] },
+      memory: saved.memory ?? null,
     });
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
@@ -929,6 +931,7 @@ export class Engine extends EventEmitter {
       state: agent.state,
       ...((agent.draft.text || agent.draft.pictures.length) && { draft: agent.draft }),
       running: agent.cut ?? agent.helpers.running,
+      ...(agent.memory && { memory: agent.memory }),
     }));
 
   #view(agent) {
@@ -947,6 +950,7 @@ export class Engine extends EventEmitter {
       elsewhere,
       busySince: status === 'working' ? agent.busySince : 0,
       activitySince: status === 'working' && agent.busySince ? agent.activitySince : 0,
+      memory: agent.memory,
       canOpen: agent.sessionId !== '',
       mode: agent.mode,
       model: this.#modelOf(agent),
@@ -1298,6 +1302,7 @@ export class Engine extends EventEmitter {
   #startOver(agent) {
     const apart = agent.shared ? ' The Claude app keeps the old chat, and what you write there no longer shows up here.' : '';
     if (agent.shared) Object.assign(agent, { shared: false, imported: false, listed: false, title: '', oldTitle: '', leftInClaude: true });
+    agent.memory = null;
     this.#note(agent, 'info', `Claude starts over from here. It no longer knows what was said above.${apart}`);
     this.#saves.saveAgents(this.#saved);
   }
@@ -1312,6 +1317,7 @@ export class Engine extends EventEmitter {
   #receivePartial(agent, live, event) {
     if (event.type === 'message_start') {
       live.messageId = event.message.id;
+      this.#readOn(agent, event.message.usage);
       this.#busy(agent, live, 'Thinking');
     } else if (event.type === 'content_block_start' && event.content_block.type === 'text') {
       this.#settleText(agent, live);
@@ -1326,6 +1332,20 @@ export class Engine extends EventEmitter {
     } else if (event.type === 'content_block_stop') {
       this.#settleText(agent, live);
     }
+  }
+
+  /** Everything Claude reads for a reply is what it has in mind. The room for it is only known after a reply, see #measure. */
+  #readOn(agent, usage) {
+    const used = (usage?.input_tokens ?? 0) + (usage?.cache_read_input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0);
+    if (used && agent.memory) agent.memory = { ...agent.memory, used };
+  }
+
+  async #measure(agent, live) {
+    const found = await live.query.getContextUsage?.({ detail: 'summary' }).catch(() => null);
+    if (!(found?.totalTokens > 0 && found.maxTokens > 0) || agent.live !== live) return;
+    const shortens = found.isAutoCompactEnabled === true && found.autoCompactThreshold > 0;
+    agent.memory = { used: found.totalTokens, room: shortens ? found.autoCompactThreshold : found.maxTokens, shortens };
+    this.#changed(agent, agent.updatedAt);
   }
 
   #settleText(agent, live) {
@@ -1399,6 +1419,7 @@ export class Engine extends EventEmitter {
     } else {
       this.#set(agent, { state: 'done', activity: 'Finished' });
     }
+    this.#measure(agent, live);
     this.#rest(agent, live);
   }
 

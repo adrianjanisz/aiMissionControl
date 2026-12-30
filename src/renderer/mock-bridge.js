@@ -179,6 +179,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       updatedAt: now,
       busySince: status === 'working' && !extra.elsewhere ? now - 3.2 * MIN : 0,
       activitySince: status === 'working' && !extra.elsewhere ? now - 0.4 * MIN : 0,
+      memory: { used: 40_000 + ((serial * 137_000) % 900_000), room: 967_000, shortens: true },
       helpers: [],
       pending: null,
       pendingCount: 0,
@@ -413,7 +414,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     await stream(id, run);
     if (!alive()) return;
     runs.delete(id);
-    patch(id, { status: 'done', activity: quiet(agents.get(id), 'Finished'), turns: agents.get(id).turns + 1 });
+    patch(id, { status: 'done', activity: quiet(agents.get(id), 'Finished'), turns: agents.get(id).turns + 1, memory: agents.get(id).memory ?? { used: 38_000, room: 967_000, shortens: true } });
   }
 
   if (live) {
@@ -443,7 +444,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     },
     watch: async () => {},
     async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = USUAL_EFFORT }) {
-      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0, canOpen: false });
+      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0, canOpen: false, memory: null });
       if (cwd) agents.get(id).cwd = cwd;
       items.set(id, []);
       emit({ type: 'agent', agent: agents.get(id) });

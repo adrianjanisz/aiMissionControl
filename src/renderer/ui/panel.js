@@ -3,6 +3,7 @@ import { createComposer } from './composer.js';
 import { createDeletion } from './deletion.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
 import { createHelpers } from './helpers.js';
+import { createMemory } from './memory.js';
 import { createModelPicker } from './model.js';
 import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
@@ -85,7 +86,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     onEffort: (value) => attempt('Could not change the effort', (id) => bridge.setEffort(id, value), complainBelow),
   });
   const toolProblem = h('p', { class: 'problem', role: 'alert', hidden: true });
-  const tools = h('div', { class: 'tools' }, toolProblem, mode, picker.el);
+  const memory = createMemory();
+  const tools = h('div', { class: 'tools' }, toolProblem, mode, h('div', { class: 'tools-end' }, memory.el, picker.el));
   const edge = h('div', {
     class: 'panel-edge',
     role: 'separator',
@@ -337,6 +339,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     picker.set({ model: it.model ?? '', effort: it.effort, busy: isRunning(it) });
     deletion?.setBusy(isRunning(it) || stillRuns(it));
     composer.setStatus(it.status, it.elsewhere);
+    memory.set(it.memory);
     keepTime();
     transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null, it.activitySince);
   }

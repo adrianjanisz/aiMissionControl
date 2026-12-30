@@ -58,6 +58,7 @@ interface Agent {
   updatedAt: number;       // ms
   busySince: number;       // ms, when this turn began. 0 when it is not working here
   activitySince: number;   // ms, when `activity` began. 0 as well then
+  memory: Memory | null;   // how full Claude's memory of the chat is. null until its first reply here
   helpers: Helper[];       // drawn as moons. Finished ones stay for a few seconds
   pending: Pending | null; // the oldest unanswered request
   pendingCount: number;
@@ -71,6 +72,12 @@ interface Helper {         // works beside the conversation
   status: 'working' | 'done' | 'error';
   activity: string;        // "Reading notes.md". '' when not known
   startedAt: number;       // ms
+}
+
+interface Memory {
+  used: number;            // tokens of the chat that Claude has in mind
+  room: number;            // how many there can be. It can be a little over that
+  shortens: boolean;       // at `room` Claude shortens the older part to a summary by itself
 }
 
 type Mode = 'default' | 'acceptEdits' | 'auto' | 'plan'; // auto: Claude Code judges each step itself and only asks when unsure
