@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
+import { onlyReads, placesOf, withFiles } from './attached.js';
 import { answerOf, Commands, whyNot } from './commands.js';
 import { MODES as MODE_WORDS } from '../renderer/ui/words.js';
 import { isInside } from './deleting.js';
@@ -88,6 +89,7 @@ export class Engine extends EventEmitter {
   #disk;
   #chats;
   #pictures;
+  #attached;
   #options;
   #idleClose;
   #closingTime;
@@ -104,11 +106,12 @@ export class Engine extends EventEmitter {
    * disk         what deleting may do: { isOwn(folder), count(folder), claudeFiles(sessions, folderGone), trash(path) }
    * chats        the chats Claude Code keeps on this PC, see chats.js
    * pictures     where the pictures in the chats are kept, see pictures.js
+   * attached     the other files that go along with a message, see attached.js
    * options      passed on to every query (env, executable)
    *
    * Emits 'event' with the events in docs/CONTRACT.md, 'signed-out', and 'limit' with what a chat hears about the plan's limits.
    */
-  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, pictures = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
+  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, pictures = null, attached = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
     this.#query = query;
     this.#saves = saves;
@@ -118,6 +121,7 @@ export class Engine extends EventEmitter {
     this.#disk = disk;
     this.#chats = chats;
     this.#pictures = pictures;
+    this.#attached = attached;
     this.#options = options;
     this.#idleClose = idleClose;
     this.#closingTime = closingTime;
@@ -125,7 +129,7 @@ export class Engine extends EventEmitter {
       askQuietly(query, { ...options, cwd, settingSources: sourcesOf(trusted) }, (chat) => chat.supportedCommands()),
     );
     for (const saved of saves.loadAgents()) this.#restore(saved);
-    this.#tidyPictures().catch((error) => console.error(`Could not tidy the pictures: ${error.message}`));
+    this.#tidyFiles().catch((error) => console.error(`Could not tidy the pictures and files: ${error.message}`));
   }
 
   // ---- What the window can ask for ----
@@ -232,14 +236,15 @@ export class Engine extends EventEmitter {
     return this.#view(agent);
   }
 
-  /** `pictures` are ids from addPicture(). */
-  async send(id, text, pictures = []) {
+  /** `pictures` are ids from addPicture(), and `files` from addFile(). */
+  async send(id, text, pictures = [], files = []) {
     const agent = this.#get(id);
     const message = String(text).trim();
-    if (!message && !pictures.length) return;
+    if (!message && !pictures.length && !files.length) return;
     if (whyNot(message)) throw new Error(whyNot(message));
     const shown = pictures.map((picture) => this.#picture(agent, picture));
     const blocks = pictures.map((picture) => this.#pictures.block(id, picture));
+    const given = files.map((file) => this.#attached.look(this.#file(agent, file)));
     if (agent.shared && agent.state !== 'working') {
       agent.claiming ??= this.#claim(agent).finally(() => {
         agent.claiming = null;
@@ -250,12 +255,14 @@ export class Engine extends EventEmitter {
     this.#get(id); // it may have gone in the meantime
     if (agent.leaving) throw new Error('This chat is being deleted.');
     if (agent.unnamed) this.#nameAfter(agent, message);
-    this.#put(agent, { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), at: Date.now() });
-    this.#sentDraft(agent, message, pictures);
+    this.#put(agent, { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), ...(given.length && { files: given }), at: Date.now() });
+    if (given.length) agent.given = [...new Set([...agent.given, ...placesOf(given)])];
+    this.#sentDraft(agent, message, pictures, files);
     clearTimeout(agent.idleTimer);
     agent.live ??= this.#start(agent);
     // Claude reads a picture best when it comes before the words about it.
-    agent.live.input.push(blocks.length ? [...blocks, ...(message ? [{ type: 'text', text: message }] : [])] : message);
+    const words = withFiles(message, given);
+    agent.live.input.push(blocks.length ? [...blocks, ...(words ? [{ type: 'text', text: words }] : [])] : words);
     if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
   }
 
@@ -349,16 +356,17 @@ export class Engine extends EventEmitter {
   /** What was written in this chat and not sent yet. */
   draft = (id) => this.#get(id).draft;
 
-  saveDraft(id, { text, pictures = [] }) {
+  saveDraft(id, { text, pictures = [], files = [] }) {
     const agent = this.#get(id);
-    agent.draft = { text, pictures: pictures.map((picture) => this.#picture(agent, picture)) };
+    agent.draft = { text, pictures: pictures.map((picture) => this.#picture(agent, picture)), files: files.map((file) => this.#file(agent, file)) };
     this.#saves.saveAgents(this.#saved);
   }
 
   /** Clears what has just been sent. Anything written since then stays. */
-  #sentDraft(agent, message, sent) {
-    const { text, pictures } = agent.draft;
-    agent.draft = { text: text.trim() === message ? '' : text, pictures: pictures.filter((picture) => !sent.includes(picture.id)) };
+  #sentDraft(agent, message, ...sent) {
+    const { text, pictures, files } = agent.draft;
+    const left = (all) => all.filter(({ id }) => !sent.flat().includes(id));
+    agent.draft = { text: text.trim() === message ? '' : text, pictures: left(pictures), files: left(files) };
     this.#saves.saveAgents(this.#saved);
   }
 
@@ -376,8 +384,7 @@ export class Engine extends EventEmitter {
   /** Takes one back that was not sent. */
   async removePicture(id, picture) {
     const agent = this.#get(id);
-    const { text, pictures } = agent.draft;
-    agent.draft = { text, pictures: pictures.filter((other) => other.id !== picture) };
+    agent.draft = { ...agent.draft, pictures: agent.draft.pictures.filter((other) => other.id !== picture) };
     this.#saves.saveAgents(this.#saved);
     const used = this.#items(agent).some((item) => item.pictures?.some((other) => other.id === picture));
     if (!used) await this.#pictures.drop(id, picture);
@@ -389,18 +396,50 @@ export class Engine extends EventEmitter {
   /** Saves the pictures in what Claude Code says about this chat. */
   #keep = (agent) => (block, name) => this.#pictures?.keep(agent.id, block, name) ?? null;
 
-  async #forgetPictures(id) {
-    const folder = await this.#pictures?.release(id);
-    if (folder) await this.#disk.trash(folder);
+  // ---- Other files ----
+
+  /** One that goes along with the next message of this chat. For what is in `file`, see attached.js. */
+  async addFile(id, file) {
+    const agent = this.#get(id);
+    if (agent.leaving) throw new Error('This chat is being deleted.');
+    const added = await this.#attached.add(id, file);
+    agent.added.set(added.id, added);
+    return added;
   }
 
-  /** Pictures of chats that are gone go too. Of an imported chat that is off the map Claude Code has its own copy. */
-  async #tidyPictures() {
-    if (!this.#pictures || !this.#agents.size) return;
-    for (const id of this.#pictures.owners()) {
+  /** Takes one back that was not sent. Only a copy that was made here is deleted. */
+  async removeFile(id, fileId) {
+    const agent = this.#get(id);
+    const file = this.#file(agent, fileId);
+    agent.draft = { ...agent.draft, files: agent.draft.files.filter((other) => other.id !== fileId) };
+    this.#saves.saveAgents(this.#saved);
+    const used = this.#items(agent).some((item) => item.files?.some((other) => other.id === fileId));
+    if (!used) await this.#attached.drop(id, file);
+  }
+
+  /** Only what the user has added or sent in this chat, so the page cannot hand over anything else. */
+  #file(agent, id) {
+    const file = agent.added.get(id) ?? [agent.draft, ...this.#items(agent)].flatMap((from) => from.files ?? []).find((other) => other.id === id);
+    if (!file) throw new Error('A file is not there any more. Remove it and add it again.');
+    return file;
+  }
+
+  /** The pictures and copies of files that are kept for a chat. */
+  async #forgetFiles(id) {
+    for (const kept of [this.#pictures, this.#attached]) {
+      const folder = await kept?.release(id);
+      if (folder) await this.#disk.trash(folder);
+    }
+  }
+
+  /** What was kept for chats that are gone goes too. Of the pictures in an imported chat that is off the map Claude Code has its own copy. */
+  async #tidyFiles() {
+    if (!this.#agents.size) return;
+    const owners = new Set([this.#pictures, this.#attached].flatMap((kept) => kept?.owners() ?? []));
+    for (const id of owners) if (!this.#agents.has(id)) await this.#forgetFiles(id);
+    for (const id of this.#pictures?.owners() ?? []) {
       const agent = this.#agents.get(id);
-      if (!agent) await this.#forgetPictures(id);
-      else if (agent.imported && isAway(agent)) await this.#pictures.trim(id, agent.draft.pictures.map((picture) => picture.id));
+      if (agent?.imported && isAway(agent)) await this.#pictures.trim(id, agent.draft.pictures.map((picture) => picture.id));
     }
   }
 
@@ -551,7 +590,7 @@ export class Engine extends EventEmitter {
       }
       const saved = this.#saves.release(agent.id);
       if (saved) await this.#disk.trash(saved);
-      await this.#forgetPictures(agent.id);
+      await this.#forgetFiles(agent.id);
     } catch {
       throw new Error('Part of this chat could not be deleted. Try again in a moment.');
     }
@@ -598,7 +637,7 @@ export class Engine extends EventEmitter {
       this.#agents.delete(agent.id);
       this.#saves.saveAgents(this.#saved);
       this.emit('event', agent.hidden ? { type: 'hidden' } : { type: 'removed', id: agent.id });
-      this.#forgetPictures(agent.id).catch((error) => console.error(`Could not delete pictures: ${error.message}`));
+      this.#forgetFiles(agent.id).catch((error) => console.error(`Could not delete pictures and files: ${error.message}`));
     }
     for (const chat of chats) {
       const agent = owners.get(chat.id);
@@ -841,8 +880,9 @@ export class Engine extends EventEmitter {
       summary: null, // the last summary that was seen in its chat. null: not known
       readAt: 0, // what changedAt was when the chat was last read
       changedAt: 0, // when the saved chat last changed
-      draft: { text: '', pictures: [] },
-      added: new Map(), // picture id -> what the page called it, since the app was opened
+      draft: { text: '', pictures: [], files: [] },
+      added: new Map(), // id -> a picture or file the page has added since the app was opened
+      given: [], // where the files are that were handed over in this chat, so reading them is no question
       ...saved,
     };
     agent.helpers = new Helpers({
@@ -885,7 +925,8 @@ export class Engine extends EventEmitter {
       oldTitle: saved.oldTitle ?? '',
       // Everything up to then is already in the transcript. An imported one has none until it is read.
       syncedAt: saved.imported ? 0 : (saved.syncedAt ?? saved.updatedAt ?? 0),
-      draft: { text: saved.draft?.text ?? '', pictures: saved.draft?.pictures ?? [] },
+      draft: { text: saved.draft?.text ?? '', pictures: saved.draft?.pictures ?? [], files: saved.draft?.files ?? [] },
+      given: saved.given ?? [],
       memory: saved.memory ?? null,
     });
     this.#agents.set(agent.id, agent);
@@ -929,7 +970,8 @@ export class Engine extends EventEmitter {
       oldTitle: agent.oldTitle,
       syncedAt: agent.syncedAt,
       state: agent.state,
-      ...((agent.draft.text || agent.draft.pictures.length) && { draft: agent.draft }),
+      ...((agent.draft.text || agent.draft.pictures.length || agent.draft.files.length) && { draft: agent.draft }),
+      ...(agent.given.length && { given: agent.given }),
       running: agent.cut ?? agent.helpers.running,
       ...(agent.memory && { memory: agent.memory }),
     }));
@@ -1125,6 +1167,7 @@ export class Engine extends EventEmitter {
     if (live.closed || (live.stopping && !agent.helpers.isBehind(by))) {
       return Promise.resolve({ behavior: 'deny', message: 'The user stopped this turn.', interrupt: true });
     }
+    if (onlyReads(tool, input, agent.given)) return Promise.resolve({ behavior: 'allow', updatedInput: input });
     return new Promise((done) => {
       const id = context.requestId ?? randomUUID();
       const settle = (result) => {

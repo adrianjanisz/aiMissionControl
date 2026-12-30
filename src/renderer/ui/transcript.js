@@ -1,5 +1,6 @@
 // The conversation. Only the newest part is on the page at first; older parts are added as you scroll up.
 import { button, h, icon, setText } from './dom.js';
+import { createSentFiles } from './files.js';
 import { createMarkdown } from './markdown.js';
 import { createTop } from './older.js';
 import { createToolRun } from './toolrun.js';
@@ -12,17 +13,19 @@ const LONG = 10_000; // ms. How long something takes before it is worth saying
 function createUserMessage(block, pictures) {
   const text = h('div', { class: 'msg-user-text' });
   const shown = pictures.createShown({ one: [280, 210], few: [160, 96], crowd: [110, 64] });
+  const files = createSentFiles();
   const { by } = block.items.values().next().value; // only when it was not you
-  const el = h('div', { class: 'msg-user' }, h('span', { class: by ? 'msg-by' : 'sr' }, by ? `${by} asked` : 'You:'), shown.el, text);
+  const el = h('div', { class: 'msg-user' }, h('span', { class: by ? 'msg-by' : 'sr' }, by ? `${by} asked` : 'You:'), shown.el, files.el, text);
   const update = () => {
     const [item] = block.items.values();
     shown.update(item);
+    files.update(item);
     text.hidden = item.text === '';
     setText(text, item.text);
     if (item.at) text.title = new Date(item.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   };
   update();
-  return { el, update, parts: () => [text] };
+  return { el, update, parts: () => [...files.names(), text] };
 }
 
 function createReply(block) {

@@ -55,7 +55,7 @@ export const hasOutput = (item) => Boolean(item.output) && !(item.change && item
 
 /** Everything that can be read in an item, in the order it is on the page. */
 function piecesOf(item) {
-  if (item.kind === 'user') return [item.text];
+  if (item.kind === 'user') return [...(item.files ?? []).map((file) => file.name), item.text];
   if (item.kind === 'assistant') return textBlocks(item.text);
   if (item.kind === 'tool') {
     const changed = item.change?.lines.filter((line) => line.kind !== '…').map((line) => line.text) ?? [];

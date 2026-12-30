@@ -351,7 +351,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     if (name === 'Chem lab report') addEarlier(id);
   }
 
-  for (const { id, name } of agents.values()) if (name === 'Karambit skins') drafts.set(id, { text: 'Can you also make a gold one', pictures: [] });
+  for (const { id, name } of agents.values()) if (name === 'Karambit skins') drafts.set(id, { text: 'Can you also make a gold one', pictures: [], files: [] });
 
   /** One chat has pictures: two that were sent, and what the agent looked at. Drawn when it is first opened. */
   let drawn = false;
@@ -361,14 +361,14 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     const at = Date.now() - 5 * MIN;
     const look = (n, title, detail, pictures) => ({ id: uid('i'), kind: 'tool', tool: detail ? 'Read' : 'mcp__browser__screenshot', title, detail, status: 'ok', output: '', pictures, at: at + n });
     items.get(id).push(
-      { id: uid('i'), kind: 'user', text: 'The cards look cramped on my phone. Can you make them like the second picture?', pictures: [drawPicture(0, 'phone.png', [720, 1480]), drawPicture(1, 'idea.png')], at },
+      { id: uid('i'), kind: 'user', text: 'The cards look cramped on my phone. Can you make them like the second picture?', pictures: [drawPicture(0, 'phone.png', [720, 1480]), drawPicture(1, 'idea.png')], files: [{ id: 'file-brand', path: 'C:\\Users\\you\\Downloads\\Brand guide.pdf', name: 'Brand guide.pdf', folder: false, size: 1_840_000 }], at },
       look(1, 'Reading hero.png', 'images\\hero.png', [drawPicture(2, 'hero.png', [2400, 900])]),
       ...Array.from({ length: 11 }, (_, n) => look(n + 2, 'Using browser: screenshot', '', [drawPicture(n + 3)])),
       { id: uid('i'), kind: 'assistant', text: 'The cards now have room to breathe. On a phone they stack, with 16 pixels between them.', streaming: false, at: at + 20 },
     );
   }
 
-  const added = new Map(); // picture id -> a picture from the message box
+  const added = new Map(); // id -> a picture or file from the message box
   const kept = (ids) => (ids ?? []).map((id) => added.get(id));
 
   const runs = new Map(); // id -> token, so a stopped turn quits
@@ -454,13 +454,13 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       }
       return structuredClone(agents.get(id));
     },
-    async send(id, text, pictures) {
-      put(id, { id: uid('i'), kind: 'user', text, pictures: kept(pictures), at: Date.now() });
+    async send(id, text, pictures, files) {
+      put(id, { id: uid('i'), kind: 'user', text, pictures: kept(pictures), files: kept(files), at: Date.now() });
       if (!runs.has(id)) turn(id);
     },
     prepare: async () => {},
-    draft: async (id) => structuredClone(drafts.get(id) ?? { text: '', pictures: [] }),
-    saveDraft: async (id, { text, pictures }) => void drafts.set(id, { text, pictures: kept(pictures) }),
+    draft: async (id) => structuredClone(drafts.get(id) ?? { text: '', pictures: [], files: [] }),
+    saveDraft: async (id, { text, pictures, files }) => void drafts.set(id, { text, pictures: kept(pictures), files: kept(files) }),
     async addPicture(_id, { name, data }) {
       const { width, height } = await createImageBitmap(new Blob([data]));
       const picture = { id: `${uid('picture')}.png`, name, width, height, url: URL.createObjectURL(new Blob([data])) };
@@ -468,6 +468,13 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       return picture;
     },
     removePicture: async () => {},
+    async addFile(_id, { name, size, type }) {
+      const folder = size === 0 && type === '';
+      const file = { id: `file-${name}`, path: `C:\\Users\\you\\Downloads\\${name}`, name, folder, ...(!folder && { size }) };
+      added.set(file.id, file);
+      return file;
+    },
+    removeFile: async () => {},
     async interrupt(id) {
       runs.delete(id);
       put(id, { id: uid('i'), kind: 'notice', tone: 'info', text: 'You stopped this turn.', at: Date.now() });

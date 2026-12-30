@@ -1,0 +1,85 @@
+/* Files that go along with a message. */
+
+.eh-ui .files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  max-width: 88%;
+}
+
+.eh-ui .msg-user:has(.files:not([hidden])) {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.eh-ui .file-tile {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: 100%;
+  height: 50px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--hull-raised);
+  text-align: left;
+}
+
+.eh-ui .file-tile .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--text-soft);
+}
+
+.eh-ui .file-words {
+  display: grid;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.eh-ui .file-words > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eh-ui .file-name {
+  font-size: 13.5px;
+  font-weight: 550;
+  unicode-bidi: isolate;
+}
+
+.eh-ui .file-about {
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+
+/* In the message box they stand next to the pictures, and leave room for the button that takes them back. */
+
+.eh-ui .attached-one .file-tile {
+  gap: 9px;
+  width: 186px;
+  height: 56px;
+  padding: 0 26px 0 10px;
+}
+
+.eh-ui .attached-one:has(.file-tile) {
+  max-width: 100%;
+}
+
+.eh-ui .attached-one.busy .file-tile {
+  opacity: 0.55;
+}
+
+.eh-ui .attached-one .file-tile + .attached-remove {
+  background: none;
+  color: var(--text-soft);
+}
+
+.eh-ui .attached-one .file-tile + .attached-remove:hover {
+  background: var(--text);
+  color: var(--void);
+}

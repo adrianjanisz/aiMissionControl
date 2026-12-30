@@ -67,8 +67,8 @@ function page(saved = {}) {
   const calls = [];
   const loaded = [];
   const bridge = {
-    draft: async (id) => ({ text: '', pictures: [], ...saved[id] }),
-    saveDraft: async (id, draft) => { calls.push([id, draft.text]); saved[id] = { text: draft.text, pictures: [] }; },
+    draft: async (id) => ({ text: '', pictures: [], files: [], ...saved[id] }),
+    saveDraft: async (id, draft) => { calls.push([id, draft.text]); saved[id] = { text: draft.text, pictures: [], files: [] }; },
   };
   return { drafts: createDrafts({ bridge, onLoad: (id) => loaded.push(id) }), calls, loaded };
 }

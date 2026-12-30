@@ -123,12 +123,12 @@ test('pictures that were not sent survive a restart with their text, and go when
   first.engine.shutdown();
 
   const { engine, kept } = setup({ dir: first.dir });
-  assert.deepEqual(engine.draft(id), { text: 'Look', pictures: [one, two] });
+  assert.deepEqual(engine.draft(id), { text: 'Look', pictures: [one, two], files: [] });
   await engine.removePicture(id, two.id);
   assert.deepEqual(engine.draft(id).pictures, [one]);
   assert.deepEqual(kept(id), [one.id]);
   await engine.send(id, 'Look', [one.id]);
-  assert.deepEqual(engine.draft(id), { text: '', pictures: [] });
+  assert.deepEqual(engine.draft(id), { text: '', pictures: [], files: [] });
   // Attached again and taken back, but the message above still shows it.
   await engine.addPicture(id, page(png(40, 30)));
   await engine.removePicture(id, one.id);

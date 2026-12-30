@@ -2,8 +2,10 @@ import { getSessionInfo, getSessionMessages, listSessions, query, renameSession 
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, session, shell, Tray } from 'electron';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { MOST_FILES } from '../renderer/file-kinds.js';
 import { MOST } from '../renderer/picture-kinds.js';
 import { awaitsHelpers, stillRuns } from '../renderer/ui/words.js';
+import { Attached } from './attached.js';
 import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
@@ -77,12 +79,14 @@ const text = (value, max) => {
 };
 const optional = (value, max) => (value === undefined || value === null ? '' : text(value, max));
 
-/** Ids of pictures. The page never sends more than fit in one message. */
-function pictureIds(value) {
+/** Ids of pictures or files. The page never sends more than fit in one message. */
+function ids(value, most, what) {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > MOST) throw new Error(`A message can have up to ${MOST} pictures.`);
+  if (!Array.isArray(value) || value.length > most) throw new Error(`A message can have up to ${most} ${what}.`);
   return value.map((id) => text(id, 60));
 }
+const pictureIds = (value) => ids(value, MOST, 'pictures');
+const fileIds = (value) => ids(value, MOST_FILES, 'files');
 
 async function realFolder(value) {
   const folder = optional(value, 1_000);
@@ -109,15 +113,20 @@ const calls = {
       model: optional(request?.model, 100),
       effort: optional(request?.effort, 20),
     }),
-  send: (id, message, sent) => engine.send(text(id, 100), text(message, 200_000), pictureIds(sent)),
+  send: (id, message, pictures, files) => engine.send(text(id, 100), text(message, 200_000), pictureIds(pictures), fileIds(files)),
   prepare: (id) => (account.current.state === 'in' ? engine.prepare(text(id, 100)) : undefined),
   addPicture(id, picture) {
     if (!(picture?.data instanceof ArrayBuffer)) throw new Error('That is not a picture.');
     return engine.addPicture(text(id, 100), { name: optional(picture.name, 300), data: picture.data });
   },
   removePicture: (id, picture) => engine.removePicture(text(id, 100), text(picture, 60)),
+  // The path comes from preload.cjs, which reads it from the file itself. The page has no way to give one.
+  addFile: (id, file) =>
+    engine.addFile(text(id, 100), { path: optional(file?.path, 4_000), name: optional(file?.name, 300), data: file?.data instanceof ArrayBuffer ? file.data : null }),
+  removeFile: (id, file) => engine.removeFile(text(id, 100), text(file, 60)),
   draft: (id) => engine.draft(text(id, 100)),
-  saveDraft: (id, draft) => engine.saveDraft(text(id, 100), { text: text(draft?.text, 200_000), pictures: pictureIds(draft?.pictures) }),
+  saveDraft: (id, draft) =>
+    engine.saveDraft(text(id, 100), { text: text(draft?.text, 200_000), pictures: pictureIds(draft?.pictures), files: fileIds(draft?.files) }),
   interrupt: (id) => engine.interrupt(text(id, 100)),
   helper: (id, helperId) => engine.helper(text(id, 100), text(helperId, 200)),
   stopHelper: (id, helperId) => engine.stopHelper(text(id, 100), text(helperId, 200)),
@@ -265,6 +274,7 @@ function startEngine() {
     },
     chats,
     pictures,
+    attached: new Attached(path.join(app.getPath('userData'), 'files'), { temp: app.getPath('temp') }),
     options: claude,
   });
 

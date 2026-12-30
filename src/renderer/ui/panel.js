@@ -59,12 +59,12 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     bridge,
     viewer,
     blocked,
-    onSend(id, text, pictures) {
+    onSend(id, text, pictures, files) {
       if (id === current) {
         helpers.back();
         transcript.toLatest();
       }
-      return bridge.send(id, text, pictures);
+      return bridge.send(id, text, pictures, files);
     },
     onStop: (id) => bridge.interrupt(id),
     // Claude takes a moment to start, so that happens while you write. When it fails, sending says why.

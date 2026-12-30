@@ -71,6 +71,22 @@ const ICONS = {
     ['circle', { cx: 5.6, cy: 6.2, r: 1.1, class: 'dot' }],
     ['path', { d: 'M2.6 11.8l3.3-3.1 2.3 2 2.6-2.9 2.8 2.9' }],
   ],
+  clip: [['path', { d: 'M12.9 7.3l-5.2 5.2a3 3 0 0 1-4.3-4.3l5.6-5.6a2 2 0 0 1 2.9 2.9l-5.5 5.4a1 1 0 0 1-1.4-1.4l4.9-4.9' }]],
+  file: [['path', { d: 'M9.2 2H3.8v12h8.4V5zM9.2 2v3h3' }]],
+  paper: [['path', { d: 'M9.2 2H3.8v12h8.4V5zM9.2 2v3h3M6 8.2h4M6 10.8h4' }]],
+  sheet: [
+    ['rect', { x: 2.5, y: 3, width: 11, height: 10, rx: 1.4 }],
+    ['path', { d: 'M2.5 6.4h11M2.5 9.7h11M6.4 6.4V13' }],
+  ],
+  code: [['path', { d: 'M5.4 4.6L2 8l3.4 3.4M10.6 4.6L14 8l-3.4 3.4M9 3.4L7 12.6' }]],
+  zip: [
+    ['rect', { x: 2.5, y: 2.8, width: 11, height: 3.2, rx: 0.8 }],
+    ['path', { d: 'M3.4 6v7h9.2V6M6.6 8.6h2.8' }],
+  ],
+  film: [
+    ['rect', { x: 2.2, y: 3.4, width: 11.6, height: 9.2, rx: 1.6 }],
+    ['path', { d: 'M6.8 6l3.2 2-3.2 2z' }],
+  ],
   tick: [['path', { d: 'M3.5 8.5l3 3 6-7' }]],
   box: [['rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 }]],
   boxed: [

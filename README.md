@@ -38,9 +38,12 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
 - **Delete chat** moves the chat, Claude's memory of it and the folder the app made to the Recycle Bin. A folder you chose yourself is never deleted.
 
-## Pictures
+## Pictures and files
 
-Paste a screenshot into the message box (Ctrl+V), drop pictures on the chat, or press the picture button. PNG, JPEG, GIF and WebP, up to 20 in one message. Large ones are made smaller first, to what Claude can see.
+Paste a screenshot into the message box (Ctrl+V), drop files or folders on the chat, or press the paper clip. Everything works: PDF, Word, text, code, archives. Up to 20 pictures and 20 other files in one message.
+
+- Pictures are PNG, JPEG, GIF or WebP. Large ones are made smaller first, to what Claude can see.
+- Other files stay where they are, and Claude reads them there. It does not ask first, because you handed them over. It still asks before it changes them.
 
 The chat shows the pictures you sent and the ones Claude looked at. Click one to see it large, and use the arrow keys for the next.
 

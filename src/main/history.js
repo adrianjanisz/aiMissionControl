@@ -1,4 +1,5 @@
 // Turns a chat that Claude Code saved into the items the page shows (docs/CONTRACT.md).
+import { splitFiles } from './attached.js';
 import { asked, settled } from './changes.js';
 import { describeTool, resultText } from './describe.js';
 import { pictureName, splitPictures } from './pictures.js';
@@ -94,11 +95,13 @@ export function itemsFromRows(rows, { cwd = '', known = () => undefined, running
       if (content.some((block) => block.type === 'tool_result')) continue;
     }
     const { rest, shown } = splitPictures(content, keep);
-    const text = yourWords(row, rest);
+    const said = yourWords(row, rest);
+    // Another chat did not get these files from you.
+    const { text, files } = row.origin?.kind === 'peer' ? { text: said, files: [] } : splitFiles(said);
     if (/^\[Request interrupted/.test(text)) {
       if (whole) put({ id: row.uuid, kind: 'notice', tone: 'info', text: 'You stopped this turn.', at });
-    } else if (text || shown.pictures) {
-      put({ id: row.uuid, kind: 'user', text, ...shown, at });
+    } else if (text || shown.pictures || files.length) {
+      put({ id: row.uuid, kind: 'user', text, ...shown, ...(files.length && { files }), at });
     }
   }
   return [...items.values()].map((item) => (item.status === 'error' ? { ...item, ...settled(item, true) } : item));

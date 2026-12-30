@@ -11,6 +11,7 @@ src/main/       Node side: window, agent engine, saving to disk
   quiet.js      Asks Claude Code something without sending a message
   limits.js     How much of the Claude plan is used, and when to ask for it
   pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
+  attached.js   Files and folders that go along with a message: where they are, how Claude hears of them, what it may read
   context-menu.js  What a right-click offers in text fields, on selected text and on links
   notices.js    Notifications, one at a time, so a click opens the right chat
   window-state.js  Where the window was and how big, kept in window.json in the data folder
@@ -129,8 +130,8 @@ type Pending =
                    options: { label: string; description: string }[] }[] };
 
 type Item =
-  | { id: string; kind: 'user'; text: string; pictures?: Picture[]; at: number; by?: string }
-      // by: who asked, when it was not the user. text is '' when only pictures were sent
+  | { id: string; kind: 'user'; text: string; pictures?: Picture[]; files?: File[]; at: number; by?: string }
+      // by: who asked, when it was not the user. text is '' when only pictures or files were sent
   | { id: string; kind: 'assistant'; text: string; streaming: boolean; at: number } // markdown
   | { id: string; kind: 'tool'; tool: string; title: string; detail: string;
       status: 'running' | 'ok' | 'error'; output: string; at: number;
@@ -143,6 +144,14 @@ interface Picture {        // shown from /picture/<agentId>/<id>
   name: string;            // the file's name, or '' when it has none
   width: number;           // pixels, so there can be room for it before it has loaded
   height: number;
+}
+
+interface File {           // a file or folder that went along with a message
+  id: string;              // made from its path
+  path: string;
+  name: string;
+  folder: boolean;
+  size?: number;           // bytes when it was sent. Not known in chats read from Claude Code's own files
 }
 
 interface Change {
@@ -167,16 +176,18 @@ older(id): Promise<{ items: Item[]; more: boolean }>
 watch(id | null): Promise<void>      // the agent on screen. What is said in its chat elsewhere then arrives as items
 create({ name?, prompt?, cwd?, mode?, model?, effort? }): Promise<Agent>
   // no cwd: a folder is made in Documents/AI Mission Control. No name: the first message names the agent and its folder
-send(id, text, pictures?: string[]): Promise<void>
-  // while working, the message is queued for the agent. Rejects while `elsewhere` is set. pictures are ids from addPicture, at
-  // most 20, and text may be '' when there is one
+send(id, text, pictures?: string[], files?: string[]): Promise<void>
+  // while working, the message is queued for the agent. Rejects while `elsewhere` is set. pictures are ids from addPicture and
+  // files from addFile, at most 20 of each, and text may be '' when there is one. Rejects when a file is gone
 prepare(id): Promise<void>
   // a message for this agent is being written, so Claude can start already. Nothing is sent, and it does nothing when Claude
   // is running or something has to be asked first
 addPicture(id, { name, data: ArrayBuffer }): Promise<Picture> // for the next message. PNG, JPEG, GIF or WebP
 removePicture(id, pictureId): Promise<void> // one that was not sent after all
+addFile(id, file): Promise<File>     // for the next message. file is what the browser gives for one that was dropped, pasted or chosen
+removeFile(id, fileId): Promise<void> // one that was not sent after all
 draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden
-saveDraft(id, { text, pictures: string[] }): Promise<void> // send() clears it by itself, and leaves it when sending fails
+saveDraft(id, { text, pictures: string[], files: string[] }): Promise<void> // send() clears it by itself, and leaves it when sending fails
 interrupt(id): Promise<void>         // ends the turn. What runs in the background goes on
 helper(id, helperId): Promise<Item[]>
   // What a helper has done so far, starting with what Claude asked it to do. Only the newest 200 are held, and none
@@ -223,7 +234,7 @@ onEvent(cb): () => void
   // { type: 'away', away }  the window was closed to the tray, or came back. The music stops, the sounds of the agents do not
   // { type: 'zoom', percent, full }  the user changed the zoom. full: they want more, but the window has no room for it
 
-interface Draft { text: string; pictures: Picture[] }
+interface Draft { text: string; pictures: Picture[]; files: File[] }
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
@@ -255,6 +266,22 @@ They are kept in `pictures/<agentId>/` in the app's data folder and named after 
   `itemsFromRows`). The file is written in the background, and `/picture/` waits for it.
 - They go to the Recycle Bin with their chat. Of an imported chat that is off the map they are deleted when the app starts,
   because Claude Code has its own copy, except the ones in a message that was not sent.
+
+## Files
+
+Any other file or folder goes along with a message as its path, because Claude Code runs on the same PC.
+
+- Only `preload.cjs` can tell where a file is, from the file itself (`webUtils.getPathForFile`), and hands that to the main
+  process. The page cannot name a path. When sending it names ids, and only of files that were added in that chat.
+- One without a place, dragged out of a web page for example, is kept as a copy in `files/<agentId>/` in the app's data
+  folder, up to 100 MB. So is one from Windows' temporary folder, which is cleared again. Copies are marked as from the
+  internet and go to the Recycle Bin with their chat. The user's own files are never touched.
+- The message ends with `Attached files:` and a line `@"path"` for each. `history.js` takes that apart again, so the chat shows
+  tiles instead. Claude Code puts what such a file says next to the message. It passes over Word files, archives, names
+  with a `#`, and all of them while it works: then Claude reads them itself. Beyond 100 kB in one message the `@` is left
+  out, because it would fill the chat, and Claude reads what it needs.
+- In Manual, Claude does not ask before it reads these files (Read, Grep and Glob), only in that chat and only exactly
+  those or what is inside those folders, wherever links lead. Changing them, and commands that read them, are asked about.
 
 ## Chats that the Claude app uses too
 

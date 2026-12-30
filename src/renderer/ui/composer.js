@@ -1,4 +1,4 @@
-// The message box. Each agent keeps its own unsent draft, with its pictures.
+// The message box. Each agent keeps its own unsent draft, with its pictures and files.
 import { createAttachments } from './attachments.js';
 import { createCommands } from './commands.js';
 import { createDictation } from './dictation.js';
@@ -40,7 +40,7 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
   let locked = false; // the Claude app is working on this chat
   let typedAt = 0;
   const written = new Map(); // agent id -> when onWrite was last called for it
-  const onceReady = new Set(); // agents whose message goes as soon as its pictures are ready
+  const onceReady = new Set(); // agents whose message goes as soon as its pictures and files are ready
 
   function draw() {
     const problem = problems.get(id) ?? '';
@@ -77,11 +77,11 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
       onceReady.add(to);
       await attachments.ready(to);
       onceReady.delete(to);
-      if (attachments.hasProblem(to)) return; // it would go without a picture
+      if (attachments.hasProblem(to)) return; // it would go without one of them
     }
-    const { pictures } = drafts.get(to);
+    const { pictures, files } = drafts.get(to);
     const text = drafts.get(to).text.trim();
-    if (!text && !pictures.length) return;
+    if (!text && !pictures.length && !files.length) return;
     if (blocked()) {
       problems.set(to, 'Sign in to Claude first. Your message stays here.');
       draw();
@@ -91,13 +91,13 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
     attachments.clearProblem(to);
     written.set(to, Date.now());
     await drafts.whileSending(to, async () => {
-      setDraft(to, { text: '', pictures: [] });
+      setDraft(to, { text: '', pictures: [], files: [] });
       try {
-        await onSend(to, text, pictures.map((picture) => picture.id));
+        await onSend(to, text, pictures.map((picture) => picture.id), files.map((file) => file.id));
       } catch (reason) {
         const since = drafts.get(to);
         problems.set(to, `Not sent: ${explain(reason, 'something went wrong. Try again.')}`);
-        setDraft(to, { text: [text, since.text].filter(Boolean).join('\n\n'), pictures: [...pictures, ...since.pictures] });
+        setDraft(to, { text: [text, since.text].filter(Boolean).join('\n\n'), pictures: [...pictures, ...since.pictures], files: [...files, ...since.files] });
       }
     });
   }
@@ -138,7 +138,7 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
   return {
     el,
     input,
-    /** Pictures can be dropped anywhere on this element. */
+    /** Files can be dropped anywhere on this element. */
     takeDrops: (place) => attachments.listen(place, input),
     /** True while someone is in the middle of writing, so nothing should take the focus away. */
     isBusy: () => dictation.active || (document.activeElement === input && (!send.disabled || input.value !== '' || performance.now() - typedAt < 1500)),
