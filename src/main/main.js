@@ -385,11 +385,14 @@ function createTray() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => show());
+  let ended = false;
+  app.on('second-instance', () => {
+    if (win) show();
+    else if (quitting) app.relaunch(); // it was opened again while the last agents were still being stopped
+  });
   app.on('before-quit', () => {
     quitting = true;
   });
-  let ended = false;
   app.on('will-quit', (event) => {
     if (ended) return;
     account?.stop();
