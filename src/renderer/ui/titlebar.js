@@ -1,4 +1,4 @@
-// The title bar: the app's name, how many agents are in each state, the Claude limits, and the button for a new agent.
+// The title bar: the app's name, how many agents are in each state, the Claude limits, and the buttons that find a chat and make a new agent.
 import { button, h, icon, setText } from './dom.js';
 
 const COUNTS = [
@@ -7,9 +7,9 @@ const COUNTS = [
   { status: 'done', word: () => 'done' },
   { status: 'error', word: () => 'stopped' },
 ];
-const STEPS = 4; // how often the bar can give something up to make room, see limits.css
+const STEPS = 6; // how often the bar can give something up to make room, see limits.css
 
-export function createTitlebar({ store, hidden, limits, onCreate }) {
+export function createTitlebar({ store, hidden, limits, onFind, onCreate }) {
   const counts = COUNTS.map((entry) => {
     const number = h('span');
     const word = h('span', { class: 'count-word' });
@@ -17,6 +17,8 @@ export function createTitlebar({ store, hidden, limits, onCreate }) {
     el.addEventListener('click', () => jump(entry.status));
     return { ...entry, el, number, wordEl: word };
   });
+  const find = button({ class: 'icon-btn small bar-find', 'aria-label': 'Find a chat', title: 'Find a chat (Ctrl+K)', onclick: onFind }, icon('search'));
+  find.addEventListener('mousedown', (event) => event.preventDefault()); // the message box has the focus back afterwards
   const create = button({ class: 'new-agent', title: 'New agent (Ctrl+N)', onclick: onCreate }, icon('plus'), h('span', null, 'New agent'));
   const states = h('div', { class: 'bar-counts', role: 'group', 'aria-label': 'Agents by status' }, counts.map((entry) => entry.el));
   const el = h(
@@ -26,6 +28,7 @@ export function createTitlebar({ store, hidden, limits, onCreate }) {
     states,
     hidden,
     limits,
+    find,
     create,
   );
 

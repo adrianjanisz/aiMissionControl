@@ -1,0 +1,166 @@
+/* Ctrl+K: finding a chat. */
+
+/* All of the window, so a press beside the box closes it and does nothing else. */
+.eh-ui .quick {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+/* In the middle when the list is long. Its top stays where it is while the list gets shorter. */
+.eh-ui .quick-box {
+  position: absolute;
+  top: max(var(--titlebar) + 12px, 50% - 230px);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw - 32px);
+  max-height: min(460px, 100% - var(--titlebar) - 24px);
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-float);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 0.6);
+  transform: translateX(-50%);
+  animation: eh-quick 0.12s var(--ease);
+}
+
+@keyframes eh-quick {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.985);
+  }
+}
+
+.eh-ui .quick-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 11px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-soft);
+}
+
+.eh-ui .quick-field {
+  flex: 1;
+  min-width: 0;
+  height: 50px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.eh-ui .quick-list {
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.eh-ui .quick-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 37px;
+  padding: 5px 12px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 14.5px;
+  line-height: 1.4;
+  scroll-margin: 6px;
+}
+
+.eh-ui .quick-row[aria-selected='true'] {
+  background: var(--press);
+}
+
+.eh-ui .quick-mark {
+  display: grid;
+  flex: none;
+  color: var(--tone);
+}
+
+.eh-ui .quick-mark .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* One line high: a folder with too little room beside the name goes to the next line, out of sight. */
+.eh-ui .quick-about {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 11px;
+  min-width: 0;
+  height: 1lh;
+  overflow: hidden;
+}
+
+.eh-ui .quick-about span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eh-ui .quick-name {
+  max-width: 100%;
+}
+
+.eh-ui .quick-folder {
+  flex: 1 1 64px;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+
+.eh-ui .quick-word {
+  flex: none;
+  color: var(--tone);
+  font: var(--mono);
+  white-space: nowrap;
+}
+
+.eh-ui .quick-row {
+  --tone: var(--idle);
+}
+
+.eh-ui .quick-row[data-status='working'] {
+  --tone: var(--working);
+}
+
+.eh-ui .quick-row[data-status='needs'] {
+  --tone: var(--needs);
+}
+
+.eh-ui .quick-row[data-status='done'] {
+  --tone: var(--done);
+}
+
+.eh-ui .quick-row[data-status='error'] {
+  --tone: var(--error);
+}
+
+.eh-ui .quick-row.is-hidden .quick-name {
+  color: var(--text-soft);
+}
+
+.eh-ui .quick-row.is-hidden .quick-mark {
+  visibility: hidden;
+}
+
+.eh-ui .quick-note {
+  padding: 16px 18px 18px;
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+.eh-ui .quick .problem {
+  padding: 4px 18px 14px;
+}

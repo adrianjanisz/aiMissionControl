@@ -29,6 +29,7 @@ src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css
   space/        The 3D scene
   ui/           Title bar, chat panel, new-agent form, approvals
+    quick.js    Ctrl+K: finds a chat by a few letters. Which ones fit and in what order is in quick-rank.js
 tools/shot.mjs  Takes a screenshot of any page in the renderer
 ```
 

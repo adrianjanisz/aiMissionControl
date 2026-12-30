@@ -24,6 +24,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - When a plan is ready you read it, then start it or say what should change. It goes on with the permissions the chat had before Plan, or with **Auto** if it began there. You can pick others right there.
 - Pick the Claude model and effort per chat, when you launch it or later under the message box. Effort starts at medium.
 - Steps that edit a file say how many lines came and went. Open them to see which.
+- **Ctrl+K** finds a chat: type a few letters of its name or folder, then Enter goes there. The magnifier in the title bar does the same. Hidden chats are at the end of the list, and choosing one brings it back.
 - **Ctrl+F** searches the open chat: what you wrote, what Claude wrote, and the steps it took with their output. Enter goes to the next place, Shift+Enter to the one before.
 - Closing the window while agents are working keeps them running in the tray. That includes helpers and commands Claude left running in the background: the chat stays open until they are done, and then Claude tells you how it went.
 - While an agent works you see for how long, and how long it has been at the same thing. When there is no connection or Claude is busy, it says so and keeps trying for a few minutes.

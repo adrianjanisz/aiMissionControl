@@ -461,9 +461,14 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     applyWidth();
     load(id);
     drawRequest();
+    focus();
+    seen(true);
+  }
+
+  /** The keyboard goes to what waits for an answer, or else to the message box. */
+  function focus() {
     if (request) request.focus();
     else composer.input.focus({ preventScroll: true });
-    seen(true);
   }
 
   function shut() {
@@ -525,6 +530,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   applyWidth();
   return {
     el,
+    focus,
     rename: () => current !== null && startRename(),
     search: () => current !== null && startSearch(),
     /** One step back inside the panel. False when there is nothing left to close but the panel itself. */

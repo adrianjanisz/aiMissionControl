@@ -32,6 +32,10 @@ const ICONS = {
     ['circle', { cx: 12.5, cy: 8, r: 1.2, class: 'dot' }],
   ],
   folder: [['path', { d: 'M2 12.5v-9h4.2l1.6 2H14v7z' }]],
+  search: [
+    ['circle', { cx: 7, cy: 7, r: 4.3 }],
+    ['path', { d: 'M10.2 10.2l3.4 3.4' }],
+  ],
   out: [
     ['path', { d: 'M6.5 3H3v10h10V9.5' }],
     ['path', { d: 'M9.5 2.5h4v4M13.2 2.8L7.5 8.5' }],

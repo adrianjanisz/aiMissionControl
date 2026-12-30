@@ -159,13 +159,23 @@
 .eh-ui .bar.tight-1 .bar-name span,
 .eh-ui .bar.tight-2 .limits-open .limit-meter,
 .eh-ui .bar.tight-3 .count-word,
-.eh-ui .bar.tight-4 .new-agent span {
+.eh-ui .bar.tight-4 .new-agent span,
+.eh-ui .bar.tight-5 .limits-open .limit-name {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.eh-ui .bar.tight-4 .bar-counts .count {
+  padding: 0 5px;
+}
+
+/* Hidden chats can be found with the search button too. */
+.eh-ui .bar.tight-6 .hidden {
+  display: none;
 }
 
 /* Room to take hold of the window. */

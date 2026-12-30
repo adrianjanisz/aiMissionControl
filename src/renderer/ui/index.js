@@ -8,6 +8,7 @@ import { linkAddress } from './markdown.js';
 import { createModels } from './model.js';
 import { createMusic } from './music.js';
 import { createPanel } from './panel.js';
+import { createQuick } from './quick.js';
 import { createSignIn } from './signin.js';
 import { createSounds } from './sounds.js';
 import { createTitlebar } from './titlebar.js';
@@ -140,14 +141,27 @@ export function createUI({ root, store, bridge }) {
 
   const hidden = createHidden({ bridge });
   const limits = createLimits({ bridge });
-  const titlebar = createTitlebar({ store, hidden: hidden.el, limits: limits.el, onCreate: () => form.open() });
+  const quick = createQuick({
+    store,
+    bridge,
+    async onBring(id) {
+      await bridge.unhide(id);
+      if (!(await arrival(store, id))) throw new Error('it did not come back. Try again.');
+    },
+    onPick(id) {
+      const isOpen = id === store.selected;
+      store.select(id);
+      if (isOpen) panel.focus();
+    },
+  });
+  const titlebar = createTitlebar({ store, hidden: hidden.el, limits: limits.el, onFind: () => quick.toggle(), onCreate: () => form.open() });
   const music = createMusic({ bridge });
   const sounds = createSounds({ store, onSound: (seconds) => music.player.makeRoom(seconds) });
   music.el.append(sounds.el);
   const empty = h('p', { class: 'empty', hidden: true }, 'No agents yet. Choose New agent to start one.');
 
   root.classList.add('eh-ui');
-  root.append(titlebar.el, music.el, empty, signIn.el, panel.el, form.el, createLinkTip(root), createZoomNote({ bridge }), createAnnouncer(store));
+  root.append(titlebar.el, music.el, empty, signIn.el, panel.el, form.el, quick.el, createLinkTip(root), createZoomNote({ bridge }), createAnnouncer(store));
 
   let loaded = false;
   store.subscribe((change) => {
@@ -186,21 +200,25 @@ export function createUI({ root, store, bridge }) {
     if (event.key === 'Escape') {
       // An open drop-down closes itself.
       if (root.querySelector('select:open')) return;
-      if (hidden.back() || limits.back() || music.back() || form.back() || panel.back()) event.preventDefault();
+      if (quick.close() || hidden.back() || limits.back() || music.back() || form.back() || panel.back()) event.preventDefault();
       else if (store.selected !== null) {
         event.preventDefault();
         store.select(null);
       }
+    } else if (command && !event.shiftKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (!event.repeat) quick.toggle();
     } else if (command && !event.shiftKey && event.key.toLowerCase() === 'n') {
       event.preventDefault();
+      quick.close();
       form.open();
     } else if (command && event.key === 'Tab') {
       event.preventDefault();
-      if (!form.isOpen) step(event.shiftKey ? -1 : 1);
-    } else if (command && !event.shiftKey && event.key.toLowerCase() === 'f' && !form.isOpen && store.selected !== null) {
+      if (!form.isOpen && !quick.isOpen) step(event.shiftKey ? -1 : 1);
+    } else if (command && !event.shiftKey && event.key.toLowerCase() === 'f' && !form.isOpen && !quick.isOpen && store.selected !== null) {
       event.preventDefault();
       panel.search();
-    } else if (event.key === 'F2' && !form.isOpen && store.selected !== null) {
+    } else if (event.key === 'F2' && !form.isOpen && !quick.isOpen && store.selected !== null) {
       event.preventDefault();
       panel.rename();
     }
