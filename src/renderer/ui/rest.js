@@ -1,11 +1,11 @@
 // The moon next to the bell: while another app has the focus, the map is drawn less often, so a game or a video gets more of
-// the graphics card. Off until somebody turns it on, and the map is itself again the moment this window has the focus.
+// the graphics card. On until somebody turns it off, and the map is itself again the moment this window has the focus.
 import { button, setIcon } from './dom.js';
 
 const KEY = 'mission-control.rest';
 
 export function createRest({ root }) {
-  let on = localStorage.getItem(KEY) === 'on';
+  let on = localStorage.getItem(KEY) !== 'off';
   let away = !document.hasFocus();
   let listener = () => {};
 
