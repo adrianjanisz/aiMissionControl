@@ -1,6 +1,8 @@
 // HTML labels over the scene. Real buttons, so Tab and Enter work. They sit on whole pixels, keep out of each
-// other's way, and step back when they are far off, behind the hole, or not the subject.
-import { STATUS_WORDS } from './palette.js';
+// other's way, and step back when they are far off, behind the hole, or not the subject. Moons have one too: it is there
+// for the keyboard all the time, but only seen while its moon is pointed at, or beside an open chat if there is room.
+import { STATUS_WORDS, helperWords } from './palette.js';
+import { isCovered } from './pick.js';
 
 // How much a label says: all of it (name, folder, activity), the name alone, or the name cut short when it is that or no label at all.
 const FULL = 0, SLIM = 1, TINY = 2;
@@ -9,6 +11,8 @@ const GAP = 6;          // free space kept around every label
 const HOLD = 14;        // decisions a label stands by its side for; after that it may drift back to a better one
 const SETTLE = 0.11;    // seconds between layout decisions; positions follow every frame
 const PLACES = ['below', 'above', 'right', 'left', 'low', 'high'];
+const MOON_PLACES = 4;  // the first of those
+const REST = 9;         // decisions a moon's name stays away after it had to make room
 
 const folderName = (cwd) => String(cwd ?? '').split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 
@@ -22,7 +26,14 @@ function folderIcon() {
   return svg;
 }
 
+function span(className) {
+  const element = document.createElement('span');
+  element.className = className;
+  return element;
+}
+
 export class Labels {
+  /** onSelect(id, helperId?). onHover: the label the pointer is on, 'core', or null. */
   constructor(container, { onSelect, onCore, onHover }) {
     this.onSelect = onSelect;
     this.onHover = onHover;
@@ -39,9 +50,12 @@ export class Labels {
     container.append(this.layer);
     this.items = new Set();
     // Widths change when the fonts arrive.
-    this.remeasure = () => { for (const label of this.items) label.stale = true; };
+    this.remeasure = () => {
+      for (const label of this.items) for (const one of [label, ...label.moons]) one.stale = true;
+    };
     document.fonts.addEventListener('loadingdone', this.remeasure);
     this.order = []; // reused every pass
+    this.names = []; // the moons' names that are up
     this.since = 0;
     this.coreX = NaN;
     this.coreY = NaN;
@@ -51,33 +65,28 @@ export class Labels {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'space-label';
-    const name = document.createElement('span');
-    name.className = 'space-label-name';
+    const name = span('space-label-name');
     const mark = document.createElement('i');
     mark.className = 'space-label-mark';
     mark.setAttribute('aria-hidden', 'true');
-    const text = document.createElement('span');
-    text.className = 'space-label-text';
+    const text = span('space-label-text');
     name.append(mark, text);
-    const activity = document.createElement('span');
-    activity.className = 'space-label-activity';
-    const folder = document.createElement('span');
-    folder.className = 'space-label-folder';
-    const where = document.createElement('span');
-    where.className = 'space-label-text';
+    const activity = span('space-label-activity');
+    const folder = span('space-label-folder');
+    const where = span('space-label-text');
     folder.append(folderIcon(), where);
     button.append(name, folder, activity);
     const label = {
-      id: agent.id, button, text, activity, folder, where,
+      id: agent.id, button, text, activity, folder, where, moons: [],
       name: null, doing: null, status: null, cwd: null, withFolder: true,
-      x: 0, y: 0, reach: 0, depth: 0, strength: 1, // set by the scene every frame
+      x: 0, y: 0, radius: 0, reach: 0, grip: 0, depth: 0, solid: false, strength: 1, // set by the scene every frame
       shown: false, urgent: false, subject: false, aside: false, tight: false,
       fullWidth: 0, fullHeight: 0, slimWidth: 0, slimHeight: 0, stale: true,
       place: 0, held: 0, size: FULL, fits: true, dx: 0, dy: 0, atX: 0, atY: 0,
       left: NaN, top: NaN, opacity: -1, visible: null, wasSize: null, wasAside: null, wasSubject: null, hot: false, wasHot: false, fresh: true,
     };
     button.addEventListener('click', () => this.onSelect(label.id));
-    button.addEventListener('pointerenter', () => this.onHover(label.id));
+    button.addEventListener('pointerenter', () => this.onHover(label));
     button.addEventListener('pointerleave', () => this.onHover(null));
     this.layer.append(button);
     this.items.add(label);
@@ -106,21 +115,82 @@ export class Labels {
   }
 
   remove(label) {
+    this.writeMoons(label, []);
     label.button.remove();
     this.items.delete(label);
   }
 
-  /** x and y are where the hole's label belongs. always: keep it up when there is nothing else to click. */
-  update(dt, { width, height, coreX, coreY, coreOn, coreAlways }) {
+  /** Gives every moon that is there to stay a label of its own, right after its planet's. */
+  writeMoons(label, moons) {
+    for (let n = label.moons.length - 1; n >= 0; n--) {
+      const tag = label.moons[n];
+      if (!tag.moon.leaving && moons.includes(tag.moon)) continue;
+      const { button } = tag;
+      if (button === document.activeElement) label.button.focus();
+      if (button.matches(':hover')) this.onHover(null); // it will not say so itself
+      button.remove();
+      label.moons.splice(n, 1);
+    }
+    for (const moon of moons) {
+      if (moon.leaving) continue;
+      let tag = label.moons.find((other) => other.moon === moon);
+      if (!tag) {
+        tag = this.addMoon(label, moon);
+        (label.moons.at(-1) ?? label).button.after(tag.button);
+        label.moons.push(tag);
+      }
+      const { name, kind } = moon.helper;
+      const doing = helperWords(moon.helper);
+      if (tag.name === name && tag.doing === doing && tag.planet === label.name) continue;
+      tag.text.textContent = name;
+      tag.activity.textContent = doing;
+      tag.button.setAttribute('aria-label', [name, `${kind === 'command' ? 'background command' : 'helper'} of ${label.name}`, doing].join(', '));
+      tag.name = name;
+      tag.doing = doing;
+      tag.planet = label.name;
+      tag.stale = true;
+    }
+  }
+
+  addMoon(label, moon) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'space-moon';
+    const text = span('space-moon-name');
+    const activity = span('space-label-activity');
+    button.append(text, activity);
+    const tag = {
+      id: moon.id, moon, button, text, activity,
+      name: null, doing: null, planet: null,
+      x: 0, y: 0, radius: 0, reach: 0, depth: 0, solid: false, hot: false, // set by the scene every frame
+      held: false, near: false, rest: 0,
+      fullWidth: 0, fullHeight: 0, slimWidth: 0, slimHeight: 0, stale: true,
+      place: 0, boxX: 0, boxY: 0, boxW: 0, boxH: 0,
+      left: NaN, top: NaN, wasHot: false, on: false, slim: false, hidden: false,
+    };
+    button.addEventListener('click', () => this.onSelect(label.id, tag.id));
+    button.addEventListener('pointerenter', () => this.onHover(tag));
+    button.addEventListener('pointerleave', () => this.onHover(null));
+    button.addEventListener('focus', () => { tag.held = button.matches(':focus-visible'); });
+    button.addEventListener('blur', () => { tag.held = false; });
+    return tag;
+  }
+
+  /** coreX and coreY are where the hole's label belongs. coreAlways: keep it up when there is nothing else to click. */
+  update(dt, { width, height, inset, coreX, coreY, coreOn, coreAlways }) {
     right = width - EDGE;
     this.measure();
     this.since += dt;
-    if (this.since > SETTLE) {
+    const decide = this.since > SETTLE;
+    if (decide) {
       this.since = 0;
       this.arrange(width, height);
     }
     const ease = 1 - Math.exp(-dt * 9);
     for (const label of this.items) this.move(label, ease, width, height);
+    right = width - inset - EDGE;
+    if (decide) this.nameMoons(height);
+    for (const label of this.items) for (const tag of label.moons) this.moveMoon(tag, label, height);
 
     if (!(Math.abs(coreX - this.coreX) <= 0.75 && Math.abs(coreY - this.coreY) <= 0.75)) {
       this.coreX = Math.round(coreX);
@@ -149,6 +219,19 @@ export class Labels {
       label.wasSize = FULL;
       label.stale = false;
     }
+  }
+
+  /** The same for one moon, when it is about to show. */
+  measureMoon(tag) {
+    tag.stale = false;
+    const { button, text } = tag;
+    button.classList.remove('is-slim');
+    button.title = text.scrollWidth > text.clientWidth ? tag.name : '';
+    tag.fullWidth = button.offsetWidth;
+    tag.fullHeight = button.offsetHeight;
+    tag.slimWidth = Math.min(tag.fullWidth, text.offsetWidth + 16);
+    tag.slimHeight = tag.fullHeight - tag.activity.offsetHeight;
+    button.classList.toggle('is-slim', tag.slim);
   }
 
   /** Chooses a side for every label, the most important first. */
@@ -185,6 +268,61 @@ export class Labels {
       setBox(label, best, bestSize);
       label.boxX = box.x; label.boxY = box.y; label.boxW = box.w; label.boxH = box.h;
     }
+  }
+
+  /** Which moons of the open chat have room for their name. */
+  nameMoons(height) {
+    this.names.length = 0;
+    for (const label of this.items) {
+      for (const tag of label.moons) {
+        tag.rest = Math.max(0, tag.rest - 1);
+        const open = label.subject && tag.solid && tag.x > EDGE && tag.x < right && tag.y > 44 && tag.y < height - 6 && !isCovered(tag, this.items);
+        const fits = open && this.placeMoon(tag, SLIM, height) < 5;
+        if (tag.near && !fits) tag.rest = REST;
+        tag.near = fits && tag.rest === 0;
+        if (tag.near) this.names.push(tag);
+      }
+    }
+  }
+
+  /** Finds the side of a moon with the most room. Gives back how bad it is there: 5 or more touches something. */
+  placeMoon(tag, size, height) {
+    if (tag.stale) this.measureMoon(tag);
+    let best = 0, bestCost = Infinity;
+    for (let k = 0; k < MOON_PLACES; k++) {
+      setBox(tag, k, size);
+      let cost = k * 0.5 - (k === tag.place ? 1.6 : 0);
+      if (box.x < EDGE || box.x + box.w > right || box.y < 44 || box.y + box.h > height - 6) cost += 40;
+      if (slid && k > 1) cost += 10;
+      for (const label of this.order) cost += (label.fits && label.strength > 0 && hits(label) ? 20 : 0) + covers(label);
+      for (const other of this.names) if (other !== tag && hits(other)) cost += 15;
+      if (cost < bestCost) { bestCost = cost; best = k; }
+    }
+    tag.place = best;
+    setBox(tag, best, size);
+    tag.boxX = box.x; tag.boxY = box.y; tag.boxW = box.w; tag.boxH = box.h;
+    return bestCost;
+  }
+
+  moveMoon(tag, label, height) {
+    const { button } = tag;
+    // A name that is already up stays on its side, or it would jump away from the pointer.
+    if (tag.hot && !tag.wasHot && !tag.near) this.placeMoon(tag, FULL, height);
+    tag.wasHot = tag.hot;
+    const on = tag.hot || tag.near, slim = on ? !tag.hot : tag.slim;
+    if (on !== tag.on) { tag.on = on; button.classList.toggle('is-on', on); }
+    if (slim !== tag.slim) { tag.slim = slim; button.classList.toggle('is-slim', slim); }
+    // Out of the keyboard's way together with its planet, but never from under the pointer or the focus.
+    const hidden = !tag.hot && (!label.visible || !tag.solid);
+    if (hidden !== tag.hidden) { tag.hidden = hidden; button.classList.toggle('is-hidden', hidden); }
+    if (!on) return;
+    setBox(tag, tag.place, tag.hot ? FULL : SLIM);
+    const x = Math.max(box.w / 2 + EDGE, Math.min(box.x + box.w / 2, right - box.w / 2));
+    const y = Math.max(44, Math.min(box.y, height - 6 - box.h));
+    if (Math.abs(x - tag.left) <= 0.75 && Math.abs(y - tag.top) <= 0.75) return;
+    tag.left = Math.round(x);
+    tag.top = Math.round(y);
+    button.style.transform = `translate(${tag.left}px, ${tag.top}px) translate(-50%, 0)`;
   }
 
   move(label, ease, width, height) {
@@ -228,6 +366,7 @@ export class Labels {
     this.layer.remove();
     this.items.clear();
     this.order.length = 0;
+    this.names.length = 0;
   }
 }
 

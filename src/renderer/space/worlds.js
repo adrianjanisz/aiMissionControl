@@ -130,14 +130,20 @@ export class WorldKit {
   }
 }
 
+/** One of an agent's helpers, or a command it left running. */
 class Moon {
   constructor(world, helper, index) {
     const { kit } = world;
     const random = seededRandom(hashString(`${world.id}/${helper.id}`));
     this.id = helper.id;
+    this.helper = helper;
     this.world = world;
     this.leaving = false;
     this.size = 0;
+    this.radius = 0; // as it is drawn
+    this.hover = 0;
+    this.hoverGoal = 0;
+    this.mark = null; // brackets around it, from the first time it is pointed at
     this.full = world.radius * (0.125 + 0.07 * random());
     // Each takes the next lane out, clear of a ring if there is one.
     const start = world.recipe.kind === 'RINGED' ? 2.75 : 1.95;
@@ -158,22 +164,49 @@ class Moon {
       uBroken: { value: 0 },
     }));
     this.mesh.frustumCulled = false;
-    this.path = createOrbit(kit.shared, { span: 2.1, amount: 0 });
+    this.position = this.mesh.position;
+    // A command's line is dashed, a helper's is whole.
+    this.path = createOrbit(kit.shared, { span: 2.1, amount: 0, dashes: helper.kind === 'command' ? 26 : 0 });
     this.path.visible = true;
     world.root.add(this.mesh, this.path);
+  }
+
+  /** The same brackets a planet gets. */
+  addMark() {
+    this.own = {};
+    for (const name of ['uScale', 'uPulse', 'uSpin', 'uBreath', 'uLine', 'uClose', 'uHover']) this.own[name] = { value: 0 };
+    this.own.uStatus = { value: new Vector4(0, 0, 0, 0) };
+    this.own.uMarks = { value: 1 };
+    this.mark = createAura(this.world.kit.shared, this.own);
+    this.mark.material.uniforms.uReach.value = AURA_REACH.hover;
+    this.world.root.add(this.mark);
+  }
+
+  /** unit: world units in a pixel at this distance. */
+  showMark(unit) {
+    if (!this.mark && this.hover > 0.01) this.addMark();
+    if (!this.mark) return;
+    const { mark, own } = this;
+    mark.visible = this.hover > 0.01 && this.mesh.visible;
+    mark.position.copy(this.position);
+    own.uScale.value = Math.max(this.radius, unit * 6);
+    own.uLine.value = unit / own.uScale.value;
+    own.uHover.value = this.hover;
   }
 
   update(dt, world, shown) {
     const goal = this.leaving ? 0 : 1;
     this.size += (goal - this.size) * (1 - Math.exp(-dt * 2.4));
-    this.angle += this.pace * dt * world.calmPace;
+    this.hover += ((this.leaving ? 0 : this.hoverGoal) - this.hover) * (1 - Math.exp(-dt * 12));
+    this.angle += this.pace * dt * world.calmPace * (1 - this.hover); // it waits to be clicked
     const size = this.size * shown;
     // Spirals out from the planet when it appears, and back when it leaves.
     const lane = this.lane * (0.5 + 0.5 * this.size) * shown;
     const { mesh, path } = this;
     c.copy(this.out).multiplyScalar(Math.cos(this.angle) * lane).addScaledVector(this.ahead, Math.sin(this.angle) * lane);
     mesh.position.copy(world.position).add(c);
-    mesh.scale.setScalar(Math.max(this.full * size, 1e-4));
+    this.radius = Math.max(this.full * size * (1 + 0.2 * this.hover), 1e-4);
+    mesh.scale.setScalar(this.radius);
     mesh.rotation.y = this.angle;
     mesh.visible = size > 0.02 && world.kit.ready.has('ROCK');
     const fine = world.fine / Math.max(this.full / world.radius, 0.05);
@@ -183,14 +216,17 @@ class Moon {
     uniforms.uMiddle.value.copy(world.position);
     uniforms.uOut.value.copy(c);
     uniforms.uAhead.value.crossVectors(this.normal, c);
-    uniforms.uAmount.value = 0.34 * size * world.dim;
+    uniforms.uAmount.value = (0.34 * world.dim + 0.5 * this.hover) * size;
+    this.showMark(world.fine * world.radius);
     return this.leaving && this.size < 0.02;
   }
 
   dispose() {
-    this.world.root.remove(this.mesh, this.path);
-    this.mesh.material.dispose();
-    this.path.material.dispose();
+    for (const object of [this.mesh, this.path, this.mark]) {
+      if (!object) continue;
+      this.world.root.remove(object);
+      object.material.dispose();
+    }
   }
 }
 
@@ -424,8 +460,10 @@ export class World {
     for (let n = 0; n < helpers.length && n < MOONS; n++) {
       let moon = null;
       for (const other of this.moons) if (other.id === helpers[n].id) moon = other;
-      if (moon) moon.leaving = false;
-      else if (this.moons.length < MOONS * 2) this.moons.push(new Moon(this, helpers[n], n));
+      if (moon) {
+        moon.leaving = false;
+        moon.helper = helpers[n];
+      } else if (this.moons.length < MOONS * 2) this.moons.push(new Moon(this, helpers[n], n));
     }
   }
 

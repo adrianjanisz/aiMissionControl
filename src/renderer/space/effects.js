@@ -287,9 +287,11 @@ const ORBIT_FRAGMENT = /* glsl */ `
 varying float vBack;
 uniform vec3 uColor;
 uniform float uAmount;
+uniform float uDashes;    // 0 for a whole line
 ${VEIL}
 void main() {
   float fade = pow(max(1.0 - vBack, 0.0), 1.6) * smoothstep(0.0, 0.03, vBack);
+  if (uDashes > 0.0) fade *= 1.6 * smoothstep(0.2, 0.3, abs(fract(vBack * uDashes) - 0.5));
   gl_FragColor = vec4(uColor * fade * uAmount * veil(), 0.0);
 }
 `;
@@ -429,7 +431,7 @@ export function createStream(shared, path) {
   return { motes, ribbon };
 }
 
-export function createOrbit(shared, { span, amount }) {
+export function createOrbit(shared, { span, amount, dashes = 0 }) {
   return place(new Line(shared.orbit, light('orbit', ORBIT_VERTEX, ORBIT_FRAGMENT, {
     ...veil(shared.common),
     uMiddle: { value: new Vector3() },
@@ -437,6 +439,7 @@ export function createOrbit(shared, { span, amount }) {
     uAhead: { value: new Vector3() },
     uSpan: { value: span },
     uAmount: { value: amount },
+    uDashes: { value: dashes },
     uColor: { value: new Color().copy(ICE) },
   })), 1);
 }

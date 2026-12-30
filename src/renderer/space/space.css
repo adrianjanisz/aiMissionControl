@@ -60,7 +60,8 @@
 }
 
 /* A soft dark patch keeps words readable over stars and light without drawing a box. */
-.space-label::before {
+.space-label::before,
+.space-moon.is-slim::before {
   content: '';
   position: absolute;
   inset: -6px -10px;
@@ -137,6 +138,7 @@
 }
 
 .space-label:focus-visible,
+.space-moon:focus-visible,
 .space-core:focus-visible {
   outline: 2px solid var(--disk);
   outline-offset: 1px;
@@ -225,6 +227,59 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 55%, transparent);
 }
 
+/* A moon's label. Unseen until its moon is pointed at or reached with Tab, but always there for the keyboard. */
+.space-moon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, auto);
+  justify-items: center;
+  max-width: 240px;
+  margin: 0;
+  padding: 3px 8px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--hull) 88%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--text);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  text-align: center;
+  white-space: nowrap;
+  z-index: 1;
+  transition: opacity 0.2s ease;
+}
+
+.space-moon.is-hidden {
+  visibility: hidden;
+}
+
+.space-moon.is-on {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Only the name, beside an open chat. */
+.space-moon.is-slim {
+  z-index: auto;
+  background: none;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--text) 80%, var(--text-soft));
+}
+
+.space-moon-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 500 12.5px/17px var(--font-read);
+}
+
+.space-moon.is-slim .space-label-activity {
+  display: none;
+}
+
 .space-core {
   display: flex;
   align-items: center;
@@ -273,6 +328,7 @@
   }
 
   .space-label,
+  .space-moon,
   .space-core {
     transition-duration: 0.01s;
   }

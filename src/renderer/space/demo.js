@@ -11,7 +11,7 @@ const log = [];
 const container = document.getElementById('space');
 const options = {
   container,
-  onSelect: (id) => { log.push(['select', id]); space.focus(id); },
+  onSelect: (id, helperId) => { log.push(helperId ? ['select', id, helperId] : ['select', id]); space.focus(id); },
   onCore: () => log.push(['core']),
 };
 let space = createSpace(options);
@@ -25,6 +25,13 @@ bridge.onEvent((event) => {
   else return;
   sync();
 });
+
+const HELPERS = [['Check links', 'Reading work/kites.html'], ['Find photos', 'Searching the web'], ['npm run dev', '']];
+function helper(k) {
+  const [name, activity] = HELPERS[k % HELPERS.length];
+  const kind = activity ? 'helper' : 'command';
+  return { id: `m${k}`, name: k < HELPERS.length ? name : `${name} ${k + 1}`, kind, status: 'working', activity, startedAt: Date.now() };
+}
 
 for (const agent of await bridge.list()) agents.set(agent.id, agent);
 sync();
@@ -44,9 +51,16 @@ window.demo = {
     sync();
   },
   all(status) { for (let n = 0; n < agents.size; n++) this.status(n, status); },
+  /** Gives agent n this many moons. Every third is a command. */
   helpers(n, count) {
     const agent = agents.get(nth(n));
-    agents.set(agent.id, { ...agent, helpers: Array.from({ length: count }, (_, k) => ({ id: `m${k}`, name: `Helper ${k + 1}`, status: 'working' })) });
+    agents.set(agent.id, { ...agent, helpers: Array.from({ length: count }, (_, k) => helper(k)) });
+    sync();
+  },
+  /** Changes the k-th of them: { name, status, activity }. */
+  helper(n, k, changes) {
+    const agent = agents.get(nth(n));
+    agents.set(agent.id, { ...agent, helpers: agent.helpers.map((one, at) => (at === k ? { ...one, ...changes } : one)) });
     sync();
   },
   rename(n, name) {

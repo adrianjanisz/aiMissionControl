@@ -15,6 +15,7 @@ import { CameraRig, TAN_HALF, lensPoint } from './camera.js';
 import { createDust } from './effects.js';
 import { FULLSCREEN } from './glsl.js';
 import { Labels } from './labels.js';
+import { isCovered, pickAt } from './pick.js';
 import { Post } from './post.js';
 import { Quality, fitPixels } from './quality.js';
 import { System, folderKey } from './systems.js';
@@ -75,8 +76,8 @@ export function createSpace({ container, onSelect, onCore }) {
   const list = [];          // the same entries, for the render loop
   let synced = false;
   let focused = null;       // id
-  let hovered = null;       // id, 'core' or null, from the pointer
-  let hoveredLabel = null;  // the same, from a label
+  let hovered = null;       // what the pointer is on: a planet's or moon's label, core or null
+  let hoveredLabel = null;  // the same, when it is on the words themselves
   let coreHover = 0;
   let flare = 0;
   let time = 0;
@@ -100,9 +101,9 @@ export function createSpace({ container, onSelect, onCore }) {
   motion.addEventListener('change', readMotion);
 
   const labels = new Labels(container, {
-    onSelect: (id) => { if (!press.dragged) onSelect?.(id); },
+    onSelect: (id, helperId) => { if (!press.dragged) onSelect?.(id, helperId); },
     onCore: () => { if (!press.dragged) onCore?.(); },
-    onHover: (id) => { hoveredLabel = id; },
+    onHover: (label) => { hoveredLabel = label === 'core' ? core : label; },
   });
 
   /* ---------- Size ---------- */
@@ -223,6 +224,7 @@ export function createSpace({ container, onSelect, onCore }) {
       if (entry.seen) { entry.seen = false; continue; }
       worlds.delete(id);
       entry.world.leave();
+      labels.writeMoons(entry.label, []);
       changed = true;
       if (focused === id) focus(null);
     }
@@ -231,6 +233,7 @@ export function createSpace({ container, onSelect, onCore }) {
     for (const agent of agents) {
       const { label, world } = worlds.get(agent.id);
       labels.write(label, agent, world.seat === 0);
+      labels.writeMoons(label, world.moons);
     }
     if (changed) {
       stepBack();
@@ -309,9 +312,10 @@ export function createSpace({ container, onSelect, onCore }) {
       return;
     }
     if (press.onLabel || event.type === 'pointercancel' || event.button !== 0) return;
-    const hit = pick(pointer.x, pointer.y);
-    if (hit === 'core') onCore?.();
-    else onSelect?.(hit);
+    const hit = pickAt(pointer, labels.items, core);
+    if (hit === core) onCore?.();
+    else if (hit?.moon) onSelect?.(hit.moon.world.id, hit.id);
+    else onSelect?.(hit?.id ?? null);
   }
 
   function onLeave() {
@@ -326,7 +330,7 @@ export function createSpace({ container, onSelect, onCore }) {
   }
 
   function onDouble(event) {
-    if (event.target === canvas && pick(pointer.x, pointer.y) === null) rig.recenter();
+    if (event.target === canvas && pickAt(pointer, labels.items, core) === null) rig.recenter();
   }
 
   const onMenu = (event) => event.preventDefault();
@@ -340,28 +344,11 @@ export function createSpace({ container, onSelect, onCore }) {
   container.addEventListener('dblclick', onDouble);
   container.addEventListener('contextmenu', onMenu);
 
-  /** What is at this point of the screen: an agent's id, 'core' for the hole, or null. */
-  function pick(x, y) {
-    let best = null, bestDepth = Infinity;
-    for (const entry of list) {
-      const { label, world } = entry;
-      if (world.leaving || label.behindCamera) continue;
-      const reach = Math.max(label.radius * (world.ringed ? 1.5 : 1.15), 15);
-      if (Math.hypot(x - label.x, y - label.y) < reach && label.depth < bestDepth) {
-        best = entry.id;
-        bestDepth = label.depth;
-      }
-    }
-    const holeDepth = rig.camera.position.length();
-    if ((!best || bestDepth > holeDepth) && Math.hypot(x - core.x, y - core.y) < core.reach) return 'core';
-    return best;
-  }
-
   /* ---------- Every frame ---------- */
 
-  const core = { x: 0, y: 0, reach: 0 };
+  const core = { x: 0, y: 0, reach: 0, depth: 0 };
   const at = new Vector3();
-  const labelView = { width: 0, height: 0, coreX: 0, coreY: 0, coreOn: false, coreAlways: false };
+  const labelView = { width: 0, height: 0, inset: 0, coreX: 0, coreY: 0, coreOn: false, coreAlways: false };
 
   function project(point, out) {
     out.copy(point).applyMatrix4(rig.camera.matrixWorldInverse);
@@ -378,6 +365,7 @@ export function createSpace({ container, onSelect, onCore }) {
     const holeAt = project(at.set(0, 0, 0), at);
     core.x = at.x;
     core.y = at.y;
+    core.depth = eye.length();
     core.reach = holeAt > 0.5 ? (HOLE_REACH / holeAt) * unit : 0;
     const shadow = holeAt > 0.5 ? (2.9 / holeAt) * unit : 0;
     const far = Math.max(rig.mapDistance, 40);
@@ -386,16 +374,17 @@ export function createSpace({ container, onSelect, onCore }) {
       const { world, label } = entry;
       const behind = lensPoint(world.position, eye, at);
       const depth = project(at, at);
-      label.behindCamera = depth < 0.3;
+      label.solid = depth >= 0.3 && !world.leaving;
       label.depth = depth;
       label.x = at.x;
       label.y = at.y;
       label.radius = (world.radius / Math.max(depth, 0.3)) * unit;
       label.reach = label.radius * world.labelReach + 9;
+      label.grip = Math.max(label.radius * (world.ringed ? 1.5 : 1.15), 15);
       label.subject = entry.id === focused;
       label.aside = focused !== null && !label.subject;
       const covered = behind > 0 && Math.hypot(at.x - core.x, at.y - core.y) < shadow * 1.5;
-      label.shown = !label.behindCamera && !world.leaving && world.arrived > 0.86 && world.fade > 0.3
+      label.shown = label.solid && world.arrived > 0.86 && world.fade > 0.3
         && at.x > -40 && at.x < width + 40 && at.y > -40 && at.y < height + 40;
       // Nearer than the hole: full strength. Then fainter with distance, but always legible on the map.
       let strength = 1 - 0.42 * Math.min(1, Math.max(0, (depth - far) / 26));
@@ -406,24 +395,41 @@ export function createSpace({ container, onSelect, onCore }) {
         if (at.x > width - rig.inset.goal) strength = 0;
         if (subject && depth > subject.depth && Math.hypot(at.x - subject.x, at.y - subject.y) < subject.radius * 1.15) strength = 0;
       }
-      const hot = hovered === entry.id;
+      const hot = hovered === label;
       label.hot = hot;
       if (hot) strength = 1;
       label.strength = strength;
       world.hoverGoal = hot && !label.subject ? 1 : 0;
+      for (const tag of label.moons) placeMoon(tag, label, eye, unit);
     }
     labelView.width = width;
     labelView.height = height;
+    labelView.inset = rig.inset.goal;
     labelView.coreX = core.x;
     labelView.coreY = core.y + shadow * 1.55;
-    labelView.coreOn = hovered === 'core';
+    labelView.coreOn = hovered === core;
     labelView.coreAlways = synced && list.length === 0;
     labels.update(dt, labelView);
   }
 
+  function placeMoon(tag, label, eye, unit) {
+    const { moon } = tag;
+    lensPoint(moon.position, eye, at);
+    const depth = project(at, at);
+    tag.x = at.x;
+    tag.y = at.y;
+    tag.depth = depth;
+    tag.radius = (moon.radius / Math.max(depth, 0.3)) * unit;
+    tag.reach = tag.radius + 7;
+    tag.solid = label.solid && depth >= 0.3 && moon.size > 0.5;
+    tag.hot = hovered === tag || tag.held;
+    // One that the keyboard has reached behind its planet comes round before it stops.
+    moon.hoverGoal = tag.hot && !isCovered(tag, labels.items) ? 1 : 0;
+  }
+
   function updateHover() {
     let next = hoveredLabel;
-    if (next === null && pointer.inside && press.id === null) next = pick(pointer.x, pointer.y);
+    if (next === null && pointer.inside && press.id === null) next = pickAt(pointer, labels.items, core);
     if (press.dragged) next = null;
     if (next !== hovered) {
       hovered = next;
@@ -473,7 +479,7 @@ export function createSpace({ container, onSelect, onCore }) {
 
     placeLabels(dt);
     updateHover();
-    const inviting = hovered === 'core' || (synced && list.length === 0) ? 1 : 0;
+    const inviting = hovered === core || (synced && list.length === 0) ? 1 : 0;
     coreHover += (inviting - coreHover) * (1 - Math.exp(-dt * 7));
     flare *= Math.exp(-dt * 1.5);
     hole.material.uniforms.uHover.value = coreHover;

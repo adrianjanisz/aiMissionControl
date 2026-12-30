@@ -313,7 +313,7 @@ store.subscribe(fn)     // fn({ type: 'agent' | 'removed' | 'item' | 'delta' | '
 
 ```js
 // space/index.js. Agents with the same cwd form one system (systems.js); layout.js numbers the places and the seats around them
-createSpace({ container, onSelect(id | null), onCore() }) => {
+createSpace({ container, onSelect(id | null, helperId?), onCore() }) => { // with a helperId a moon was clicked
   sync(agents: Agent[]),        // full list, cheap to call often
   focus(id | null),             // fly to an agent, or back to the whole map
   setInset(px),                 // width covered by the chat panel on the right; keep the subject centred in what is left

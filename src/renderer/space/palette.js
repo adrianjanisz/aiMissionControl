@@ -19,6 +19,13 @@ export const STATUS_WORDS = {
   error: 'stopped with an error',
 };
 
+/** What a helper or background command is doing, or how it went. */
+export function helperWords({ kind, status, activity }) {
+  if (status === 'done') return 'Done';
+  if (status === 'error') return activity || 'Failed';
+  return activity || (kind === 'command' ? 'Command running' : 'Working');
+}
+
 export const DISK = new Color('#ffb46a');
 export const ICE = new Color('#b9d8ee');
 
