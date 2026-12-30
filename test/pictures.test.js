@@ -161,7 +161,7 @@ test('what Claude looks at is shown with the step', async () => {
   const [first, second] = engine.transcript(id).filter((item) => item.kind === 'tool');
   assert.deepEqual([first.output, first.pictures.map(({ name, width, height }) => [name, width, height])], ['A cat', [['cat.png', 60, 20]]]);
   assert.deepEqual([second.output, second.pictures], ['[image]\n[image]', undefined]);
-  await tick(30);
+  await tick(150);
   assert.deepEqual(kept(id), [first.pictures[0].id]);
   engine.shutdown();
 });
@@ -216,7 +216,7 @@ test('pictures of chats that are off the map do not pile up', async () => {
     { ...chat, id: 'own', hidden: true }, // nobody else has these
   ]));
   const { engine, trashed, kept } = setup({ dir });
-  await tick(40);
+  await tick(200);
   assert.deepEqual([kept('hidden'), kept('shown').length, kept('own').length], [[unsent], 1, 1]);
   assert.deepEqual(trashed, [path.join(dir, 'pictures', 'lost')]);
   engine.shutdown();

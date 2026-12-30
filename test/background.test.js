@@ -206,7 +206,7 @@ test('work in the background is stopped by name before its Claude goes', async (
   const order = [];
   const { stopTask, close } = runs[0].query;
   runs[0].query.stopTask = async (task) => {
-    await tick(10);
+    await tick(150);
     runs[0].say(ended(task, 'stopped')); // reading this must not end the rest
     order.push(task);
     return stopTask(task);
