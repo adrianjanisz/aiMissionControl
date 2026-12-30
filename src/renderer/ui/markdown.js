@@ -3,7 +3,7 @@
 import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
 import { nameInLink } from '../file-names.js';
-import { button, copyText, h, icon } from './dom.js';
+import { copyButton, h, icon } from './dom.js';
 
 const escapeHtml = (text) =>
   text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -93,13 +93,7 @@ function toLink(anchor) {
 export function codeBlock(text, lang) {
   const code = h('code', null, text);
   const label = h('span', { class: 'code-lang' }, lang);
-  const copy = button({ class: 'code-copy' }, 'Copy');
-  let timer = 0;
-  copy.addEventListener('click', async () => {
-    copy.textContent = (await copyText(code.textContent)) ? 'Copied' : 'Could not copy';
-    clearTimeout(timer);
-    timer = setTimeout(() => (copy.textContent = 'Copy'), 1600);
-  });
+  const copy = copyButton({ class: 'code-copy' }, () => code.textContent);
   return h(
     'div',
     { class: 'code' },

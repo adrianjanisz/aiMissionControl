@@ -163,3 +163,15 @@ export async function copyText(text) {
     return ok;
   }
 }
+
+/** A button that copies what read() gives, and says so for a moment. */
+export function copyButton(props, read) {
+  const el = button(props, 'Copy');
+  let timer = 0;
+  el.addEventListener('click', async () => {
+    el.textContent = (await copyText(read())) ? 'Copied' : 'Could not copy';
+    clearTimeout(timer);
+    timer = setTimeout(() => (el.textContent = 'Copy'), 1600);
+  });
+  return el;
+}

@@ -1,5 +1,5 @@
 // The conversation. Only the newest part is on the page at first; older parts are added as you scroll up.
-import { button, h, icon, setText } from './dom.js';
+import { button, copyButton, h, icon, setText } from './dom.js';
 import { createSentFiles } from './files.js';
 import { createMarkdown } from './markdown.js';
 import { createTop } from './older.js';
@@ -31,9 +31,11 @@ function createUserMessage(block, pictures, links) {
 
 function createReply(block, pictures, links) {
   const body = createMarkdown();
-  const el = h('div', { class: 'msg-agent' }, body.el);
+  const copy = copyButton({ class: 'code-copy msg-copy', title: 'Copy this reply' }, () => block.items.values().next().value.text);
+  const el = h('div', { class: 'msg-agent' }, body.el, copy);
   const update = () => {
     const [item] = block.items.values();
+    copy.hidden = item.streaming;
     if (item.streaming) return body.update(item.text);
     body.finish(item.text);
     links?.find(item, body.names());

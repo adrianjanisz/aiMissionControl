@@ -773,6 +773,37 @@
   margin-top: 28px;
 }
 
+/* The space below a reply is where its Copy button shows, so nothing moves and no words are covered. */
+
+.eh-ui .msg-agent {
+  position: relative;
+  padding-bottom: 8px;
+}
+
+.eh-ui .talk-list > .msg-agent + .msg-user {
+  margin-top: 20px;
+}
+
+.eh-ui .msg-copy {
+  position: absolute;
+  top: calc(100% - 7px);
+  left: -8px;
+  height: 22px;
+  opacity: 0;
+  user-select: none;
+}
+
+.eh-ui .msg-agent:hover:not(:active) > .msg-copy,
+.eh-ui .msg-copy:is(:active, :focus-visible) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .eh-ui .msg-copy {
+    opacity: 1;
+  }
+}
+
 .eh-ui .msg-user {
   display: flex;
   justify-content: flex-end;

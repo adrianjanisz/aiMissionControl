@@ -33,6 +33,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - If the window ever crashes it comes back by itself, with the same chat open. The agents keep working.
 - The window opens where you left it, on the same monitor and at the same size.
 - Right-click a text field for Cut, Copy, Paste and spelling suggestions, or a link to copy its address.
+- Point at a reply and press **Copy** below it to copy all of it, the way Claude wrote it.
 - Ctrl+plus and Ctrl+minus make the text and controls larger or smaller, and so does Ctrl with the mouse wheel over a chat. Ctrl+0 goes back to 100%.
 - Chats are saved in `%APPDATA%/AI Mission Control` and carry on after a restart. So does a message you have not sent yet.
 - **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
