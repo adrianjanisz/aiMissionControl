@@ -213,7 +213,7 @@ const speechDir = () => path.join(app.getPath('userData'), 'speech');
 
 function startEngine() {
   const claude = { env: agentEnv(), pathToClaudeCodeExecutable: CLAUDE };
-  const quietly = (what) => askQuietly(query, { ...claude, cwd: app.getPath('userData') }, what);
+  const quietly = (what, more) => askQuietly(query, { ...claude, cwd: app.getPath('userData'), ...more }, what);
   let asked = false;
   account = new Account((auth) => {
     tell({ type: 'auth', auth });
@@ -233,7 +233,8 @@ function startEngine() {
     });
   });
   limits = new Limits({
-    quietly,
+    // Asked every few minutes, so without starting what the user's own settings would start each time.
+    quietly: (what) => quietly(what, { settingSources: [] }),
     running: () => engine.running(),
     visible: () => Boolean(win?.isVisible() && !win.isMinimized()),
     onChange: (current) => tell({ type: 'limits', limits: current }),
