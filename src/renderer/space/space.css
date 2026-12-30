@@ -221,6 +221,11 @@
   transform: rotate(-45deg);
 }
 
+/* When it was last used. */
+.space-label[data-status='idle'] .space-label-activity {
+  color: color-mix(in srgb, var(--text-soft) 82%, transparent);
+}
+
 .space-label[data-status='done'] .space-label-activity {
   color: var(--done);
 }

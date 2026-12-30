@@ -33,6 +33,8 @@ function syncSpace() {
   });
 }
 
+setInterval(syncSpace, 60_000); // "5 min ago" has to keep up with the time
+
 store.subscribe((change) => {
   if (change.type === 'agent' || change.type === 'removed') syncSpace();
   if (change.type !== 'select') return;

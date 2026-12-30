@@ -16,6 +16,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 ## How it works
 
 - Chats that work in the same folder share a place in space: the oldest in the middle, the others circling it.
+- A quiet chat says when it was last used, by you or by Claude, here or in the Claude app.
 - A moon is a helper at work for that agent, or a command it left running: that one draws a dashed line. Point at a moon to see what it is doing, click it to see more.
 - Each agent is its own Claude Code chat in its own folder. New folders go in `Documents/AI Mission Control`.
 - **New agent** only asks for settings, then opens an empty chat. Leave the name blank and your first message names the agent and its new folder.

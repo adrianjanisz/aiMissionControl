@@ -59,7 +59,8 @@ interface Agent {
   model: string;           // a Model.value. '' means the account default
   effort: Effort;          // always a level, also while the model has none to choose from
   createdAt: number;       // ms
-  updatedAt: number;       // ms
+  updatedAt: number;       // ms. Nearly every change moves it
+  usedAt: number;          // ms, when you or Claude last said something in it, here or in the Claude app. 0: nobody has yet
   busySince: number;       // ms, when this turn began. 0 when it is not working here
   activitySince: number;   // ms, when `activity` began. 0 as well then
   memory: Memory | null;   // how full Claude's memory of the chat is. null until its first reply here
@@ -222,7 +223,7 @@ setModel(id, model): Promise<void>   // from the next reply on. Without the curr
 setEffort(id, effort): Promise<void> // from the next reply on
 markSeen(id): Promise<void>          // done -> idle
 hide(id): Promise<void>              // off the map ({ type: 'removed' }), the chat stays. Rejects while anything still runs
-hidden(): Promise<{ id, name, cwd }[]> // ask again on { type: 'hidden' }
+hidden(): Promise<{ id, name, cwd, usedAt }[]> // ask again on { type: 'hidden' }
 unhide(id): Promise<void>
 removal(id): Promise<Removal>        // ask before showing the confirmation
 remove(id, { folder: boolean }): Promise<void>
@@ -342,6 +343,8 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
   cannot be read the map shows every chat. From it come the titles, the dates, what was archived, and `priorCliSessionIds`:
   going back to an earlier message there starts a new file, and the old one is only a leftover copy.
 - Side chats (`spawnedFrom.btw`) are left out, as in the app's own list, until they are moved out there (`lineageDetached`).
+- `usedAt` is the time of the newest thing you or Claude said, read from the end of the chat's file (`lastSaid` in `older.js`). The
+  file's own date is no good for that: a new title or setting, or only opening the chat, changes it too.
 - A chat leaves the map when it is archived there, or was `listed` there and no longer is. Never seen there (made in a
   terminal, say) means it stays.
 - `mode`, `model` and `effort` follow the Claude app whenever they change there (`appMode`, `appModel` and `appEffort` are

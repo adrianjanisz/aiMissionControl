@@ -4,6 +4,7 @@ import { readName } from './file-names.js';
 import { drawPicture } from './mock-pictures.js';
 
 const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
 
 const MODELS = [
   { value: '', name: 'Default (Opus 5.6)', description: 'For complex work and everyday tasks', efforts: EFFORTS, older: false },
@@ -162,9 +163,10 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     emit({ type: 'item', id, item });
   }
 
-  function seed(name, status, extra = {}) {
+  function seed(name, status, { used = 6 * MIN, ...extra } = {}) {
     const id = uid('agent');
     const now = Date.now();
+    const usedAt = now - used;
     agents.set(id, {
       id,
       name,
@@ -178,6 +180,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       effort: USUAL_EFFORT,
       createdAt: now - (40 - serial) * MIN,
       updatedAt: now,
+      usedAt,
       busySince: status === 'working' && !extra.elsewhere ? now - 3.2 * MIN : 0,
       activitySince: status === 'working' && !extra.elsewhere ? now - 0.4 * MIN : 0,
       memory: { used: 40_000 + ((serial * 137_000) % 900_000), room: 967_000, shortens: true },
@@ -188,10 +191,10 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       ...extra,
     });
     items.set(id, [
-      { id: uid('i'), kind: 'user', text: `Help me with this: ${name.toLowerCase()}.`, at: now - 9 * MIN },
-      { id: uid('i'), kind: 'tool', tool: 'Read', title: 'Reading notes.md', detail: 'notes.md', status: 'ok', output: '42 lines', at: now - 8 * MIN },
-      { id: uid('i'), kind: 'tool', tool: 'Edit', title: 'Editing draft.md', detail: 'draft.md', status: 'ok', output: 'The file draft.md has been updated successfully.', at: now - 7 * MIN, change: DRAFT_EDIT },
-      { id: uid('i'), kind: 'assistant', text: REPLY.join(''), streaming: false, at: now - 6 * MIN },
+      { id: uid('i'), kind: 'user', text: `Help me with this: ${name.toLowerCase()}.`, at: usedAt - 3 * MIN },
+      { id: uid('i'), kind: 'tool', tool: 'Read', title: 'Reading notes.md', detail: 'notes.md', status: 'ok', output: '42 lines', at: usedAt - 2 * MIN },
+      { id: uid('i'), kind: 'tool', tool: 'Edit', title: 'Editing draft.md', detail: 'draft.md', status: 'ok', output: 'The file draft.md has been updated successfully.', at: usedAt - MIN, change: DRAFT_EDIT },
+      { id: uid('i'), kind: 'assistant', text: REPLY.join(''), streaming: false, at: usedAt },
     ]);
     return id;
   }
@@ -337,14 +340,14 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Still running: Test every season since 2010', helpers: [
       command('Test every season since 2010', 74, 'python -m backtest --from 2010 --to 2026 --workers 6', '2010  ok\n2011  ok\n2012  ok\n'),
     ] }],
-    ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms' }],
+    ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', used: 18 * MIN }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
-    ['Summer budget', 'idle'],
+    ['Summer budget', 'idle', { used: 3 * DAY }],
     ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [helper('Check accents', 0.5, 'Check the accents in every deck.', 2)] }],
-    ['Trip to Kraków', 'idle'],
+    ['Trip to Kraków', 'idle', { used: DAY }],
     ['Resume rewrite', 'done', { activity: 'Finished' }],
     ['Physics problem set about rotating reference frames', 'working', { activity: 'Reading chapter-11.pdf' }],
-    ['Guitar tab cleanup', 'idle'],
+    ['Guitar tab cleanup', 'idle', { used: 40 * DAY }],
   ];
   for (let n = 0; n < count; n++) {
     const [name, status, extra] = SEEDS[n % SEEDS.length];
@@ -400,6 +403,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       await wait(35);
     }
     put(id, { ...item, streaming: false });
+    patch(id, { usedAt: Date.now() });
   }
 
   async function turn(id, { ask = false } = {}) {
@@ -458,7 +462,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     },
     watch: async () => {},
     async create({ name = '', prompt = '', cwd, mode = 'default', model = '', effort = USUAL_EFFORT }) {
-      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0, canOpen: false, memory: null });
+      const id = seed(name || prompt.slice(0, 32) || 'New agent', 'idle', { mode, model, effort, turns: 0, canOpen: false, memory: null, usedAt: prompt ? Date.now() : 0 });
       if (cwd) agents.get(id).cwd = cwd;
       items.set(id, []);
       emit({ type: 'agent', agent: agents.get(id) });
@@ -470,6 +474,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     },
     async send(id, text, pictures, files) {
       put(id, { id: uid('i'), kind: 'user', text, pictures: kept(pictures), files: kept(files), at: Date.now() });
+      patch(id, { usedAt: Date.now() });
       if (!runs.has(id)) turn(id);
     },
     prepare: async () => {},
@@ -576,7 +581,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       emit({ type: 'removed', id });
       emit({ type: 'hidden' });
     },
-    hidden: async () => [...hidden.values()].map(({ id, name, cwd }) => ({ id, name, cwd })),
+    hidden: async () => [...hidden.values()].map(({ id, name, cwd, usedAt }) => ({ id, name, cwd, usedAt })),
     async unhide(id) {
       agents.set(id, hidden.get(id));
       hidden.delete(id);

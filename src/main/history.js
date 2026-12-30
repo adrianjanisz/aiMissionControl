@@ -17,6 +17,18 @@ export const timeOf = (row) => Date.parse(row.timestamp ?? '') || 0;
 /** When the newest message was written, in ms. */
 export const lastTime = (rows) => rows.reduce((last, row) => Math.max(last, timeOf(row)), 0);
 
+/** Claude Code writes messages of its own in Claude's name, some of them when a chat is only opened again. */
+export const isMadeUp = ({ model } = {}) => model === '<synthetic>';
+
+/** When you or Claude last said something in these items, in ms. 0: nobody has. Notices are ours. */
+export const lastSaid = (items) => items.reduce((last, { kind, at }) => (kind === 'notice' ? last : Math.max(last, at || 0)), 0);
+
+/** The same for one line of a saved chat. Most lines are something else: results of steps, titles, other bookkeeping. */
+export function saidIn(line) {
+  if (line?.isSidechain || (line?.type !== 'user' && line?.type !== 'assistant') || isMadeUp(line.message)) return 0;
+  return lastSaid(itemsFromRows([{ ...line, is_meta: line.isMeta }]));
+}
+
 /**
  * Only what was written after `time`. A summary can be older than what was said right before it took effect, so that one
  * is new when it is not `summary`, the last one seen. null: not known, so none is.

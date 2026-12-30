@@ -11,7 +11,7 @@ import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
 import { createSearch } from './search.js';
 import { createTranscript } from './transcript.js';
-import { MODES, baseName, statusWord, stillRuns, ticking } from './words.js';
+import { MODES, baseName, lastUsed, statusWord, stillRuns, ticking } from './words.js';
 
 const MIN_WIDTH = 360;
 const START_WIDTH = 460;
@@ -331,10 +331,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     setText(name, it.name || 'Unnamed agent');
     status.dataset.status = it.status;
     setIcon(statusIcon, it.status);
-    const word = statusWord(it);
-    setText(statusName, word);
-    setText(activity, it.activity.toLowerCase() === word.toLowerCase() ? '' : it.activity);
-    activity.title = it.activity;
+    setText(statusName, statusWord(it));
+    drawActivity();
     setText(folderName, baseName(it.cwd));
     folder.title = `Open ${it.cwd}`;
     claude.hidden = !it.canOpen; // there is no chat before the first message
@@ -349,6 +347,16 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     memory.set(it.memory);
     keepTime();
     transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null, it.activitySince);
+  }
+
+  /** What it is doing, or when it was last used. */
+  function drawActivity() {
+    const it = agent();
+    if (!it) return;
+    const quiet = it.status === 'idle' && !it.activity && it.usedAt > 0;
+    if (quiet) setText(activity, lastUsed(it.usedAt, Date.now()));
+    else setText(activity, it.activity.toLowerCase() === statusWord(it).toLowerCase() ? '' : it.activity);
+    activity.title = quiet ? new Date(it.usedAt).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) : it.activity;
   }
 
   function drawRequest() {
@@ -512,6 +520,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     }
   });
   window.addEventListener('focus', () => seen(false));
+  setInterval(drawActivity, 60_000);
 
   applyWidth();
   return {

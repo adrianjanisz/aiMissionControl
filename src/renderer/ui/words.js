@@ -76,12 +76,37 @@ export function modelWord(model, list) {
 /** How much of a limit is used now. Once its time is up it starts over, whatever was said before. */
 export const usedNow = ({ percent, resetsAt }, now) => (resetsAt > 0 && resetsAt <= now ? 0 : percent);
 
+/** How many midnights lie between two times. */
+const daysBetween = (from, to) => Math.round((new Date(to).setHours(0, 0, 0, 0) - new Date(from).setHours(0, 0, 0, 0)) / 86_400_000);
+
+const NIGHT = 6; // hours. That long after midnight, something from before it was still "3 h ago"
+
+/** When a chat was last used, short: "Just now", "5 min ago", "2 h ago", "Yesterday", "3 days ago", "12 Dec". '' for never. */
+export function usedWord(at, now) {
+  if (!at) return '';
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  const days = daysBetween(at, now);
+  if (days < 1 || hours < NIGHT) return `${hours} h ago`;
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  const sameYear = new Date(at).getFullYear() === new Date(now).getFullYear();
+  return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(!sameYear && { year: 'numeric' }) });
+}
+
+/** The same in a sentence: "Last used 5 min ago", "Last used yesterday". */
+export function lastUsed(at, now) {
+  const word = usedWord(at, now);
+  return word && `Last used ${word.charAt(0).toLowerCase()}${word.slice(1)}`;
+}
+
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 /** "today at 5:10 PM", "Thursday at 5:00 AM", "January 9 at 5:00 AM" */
 export function dayAndTime(at, now) {
-  const midnight = (time) => new Date(time).setHours(0, 0, 0, 0);
-  const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
+  const days = daysBetween(now, at);
   if (days === 0) return `today at ${clock(at)}`;
   if (days === 1) return `tomorrow at ${clock(at)}`;
   const day = days > 1 && days < 7 ? { weekday: 'long' } : { month: 'long', day: 'numeric' };

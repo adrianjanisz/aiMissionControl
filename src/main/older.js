@@ -4,8 +4,11 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { changeMade } from './changes.js';
+import { saidIn } from './history.js';
 
 const SLICE = 1024 * 1024; // bytes. Taking one apart takes a few ms
+const LAST_SLICE = 64 * 1024; // nearly always enough to find what was said last
+const LOOKS = 8; // files that are read at the same time
 const NEWLINE = 10;
 
 const BREAK = Buffer.from('"compact_boundary"');
@@ -21,6 +24,7 @@ export class ChatFiles {
   // chat id -> { file, size, breaks, edits }: how far the file was read, where it was shortened, and where the results of edits are
   #maps = new Map();
   #looking = new Map(); // chat id -> the look at its file that is going on
+  #used = new Map(); // chat id -> { stamp, file, at }: when something was last said in it
 
   /**
    * home      Claude Code's own folder, usually ~/.claude
@@ -80,6 +84,43 @@ export class ChatFiles {
     return withChanges(rows, lines);
   }
 
+  /**
+   * When you or Claude last said something in each of these chats, in ms, or 0 when that is not known. The date of the file
+   * says less: a new name, another setting or only opening the chat change it too. chats: { id, stamp }, and only one with
+   * another stamp than the last time is read again.
+   */
+  async lastSaid(chats) {
+    const news = chats.filter(({ id, stamp }) => this.#used.get(id)?.stamp !== stamp);
+    const files = news.some(({ id }) => !this.#used.get(id)?.file) ? await this.#all() : new Map();
+    const look = async ({ id, stamp }) => {
+      const before = this.#used.get(id);
+      const read = async (file) => ({ stamp, file, at: file ? await lastSaidIn(file) : 0 });
+      // It can have moved to another folder since then.
+      const now = await read(before?.file || files.get(id)).catch(async () => read(await this.#find(id))).catch(() => ({ stamp, file: '', at: 0 }));
+      this.#used.set(id, { ...now, at: now.at || before?.at || 0 });
+    };
+    // The first time there can be a thousand of them, too many to have open all at once.
+    const left = [...news];
+    await Promise.all(Array.from({ length: LOOKS }, async () => { while (left.length) await look(left.shift()); }));
+    return chats.map(({ id }) => this.#used.get(id)?.at ?? 0);
+  }
+
+  /** Where every chat is: id -> its file. Quicker than looking for them one by one. */
+  async #all() {
+    const files = new Map();
+    const twice = new Set();
+    for (const project of await readdir(this.#projects).catch(() => [])) {
+      for (const name of await readdir(path.join(this.#projects, project)).catch(() => [])) {
+        if (!name.endsWith('.jsonl')) continue;
+        const id = name.slice(0, -'.jsonl'.length);
+        if (files.has(id)) twice.add(id);
+        files.set(id, path.join(this.#projects, project, name));
+      }
+    }
+    for (const id of twice) files.set(id, await this.#find(id));
+    return files;
+  }
+
   /** The map of a chat's file, with whatever was added since the last time. */
   #look(id) {
     if (!this.#looking.has(id)) this.#looking.set(id, this.#survey(id).finally(() => this.#looking.delete(id)));
@@ -105,6 +146,32 @@ export class ChatFiles {
     }
     if (!newest) throw new Error('The file of this chat is gone.');
     return newest.file;
+  }
+}
+
+/** When something was last said in a chat's file, found from its end. */
+async function lastSaidIn(file) {
+  const handle = await open(file, 'r');
+  try {
+    let { size: end } = await handle.stat();
+    let rest = Buffer.alloc(0); // the end of a line that began further up
+    for (let slice = LAST_SLICE; end > 0; slice = Math.min(slice * 4, SLICE)) {
+      const from = Math.max(0, end - slice);
+      const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(end - from), 0, end - from, from);
+      const data = Buffer.concat([buffer.subarray(0, bytesRead), rest]);
+      const first = from === 0 ? 0 : data.indexOf(NEWLINE) + 1 || data.length;
+      for (let to = data.length; to > first; ) {
+        const start = to < 2 ? first : Math.max(first, data.lastIndexOf(NEWLINE, to - 2) + 1);
+        const at = isTalk(data, start) ? saidIn(parse(data, start, to)) : 0;
+        if (at) return at;
+        to = start;
+      }
+      rest = data.subarray(0, first);
+      end = from;
+    }
+    return 0;
+  } finally {
+    await handle.close();
   }
 }
 

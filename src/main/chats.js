@@ -39,6 +39,7 @@ export class ClaudeChats {
   /**
    * Every chat there is. byPerson: not started by a program. listed: the Claude app shows it, or null when that is
    * not known. mode, model, effort: what it is on there, or ''. before: ids of older copies of the same chat, which are left out. So are side chats.
+   * updatedAt: when its file changed. usedAt: when something was last said in it, or 0 when that is not known.
    */
   async list() {
     const [all, own, inApp] = await Promise.all([
@@ -49,8 +50,9 @@ export class ClaudeChats {
     const byPerson = new Set(own.map((entry) => entry.sessionId));
     const replaced = new Set([...(inApp?.values() ?? [])].flatMap((chat) => chat.before).filter((id) => !inApp.has(id)));
     const shown = all.filter(({ sessionId: id }) => !replaced.has(id) && !inApp?.get(id)?.side);
+    const used = await this.#files.lastSaid(shown.map((entry) => ({ id: entry.sessionId, stamp: entry.lastModified })));
     const chats = await Promise.all(
-      shown.map(async (entry) => {
+      shown.map(async (entry, n) => {
         const there = inApp?.get(entry.sessionId);
         return {
           id: entry.sessionId,
@@ -61,6 +63,7 @@ export class ClaudeChats {
           effort: there?.effort ?? '',
           createdAt: there?.createdAt || entry.createdAt || entry.lastModified, // a copy starts with its original's date
           updatedAt: entry.lastModified,
+          usedAt: used[n],
           archived: entry.archived === true || there?.archived === true,
           byPerson: byPerson.has(entry.sessionId),
           listed: inApp && there !== undefined,

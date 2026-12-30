@@ -11,7 +11,7 @@ import { isInside } from './deleting.js';
 import { asked, changeMade, settled } from './changes.js';
 import { clip, describeTool, plainText, requestDetail, resultText } from './describe.js';
 import { Helpers, listed } from './helpers.js';
-import { itemsFromRows, lastTime, rowsAfter, shortened, summaryOf, timeOf } from './history.js';
+import { isMadeUp, itemsFromRows, lastSaid, lastTime, rowsAfter, shortened, summaryOf, timeOf } from './history.js';
 import { nameFromPrompt } from './naming.js';
 import { askQuietly } from './quiet.js';
 import { pictureName, splitPictures } from './pictures.js';
@@ -264,7 +264,8 @@ export class Engine extends EventEmitter {
     if (agent.leaving) throw new Error('This chat is being deleted.');
     this.#checkFilesDone(agent);
     if (agent.unnamed) this.#nameAfter(agent, message);
-    const item = { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), ...(given.length && { files: given }), at: Date.now() };
+    agent.usedAt = Date.now();
+    const item = { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), ...(given.length && { files: given }), at: agent.usedAt };
     this.#put(agent, item);
     if (given.length) agent.given = [...new Set([...agent.given, ...placesOf(given)])];
     this.#sentDraft(agent, message, pictures, files);
@@ -685,7 +686,7 @@ export class Engine extends EventEmitter {
   }
 
   hidden = () =>
-    [...this.#agents.values()].filter((agent) => agent.hidden && !agent.archived).map(({ id, name, cwd }) => ({ id, name, cwd }));
+    [...this.#agents.values()].filter((agent) => agent.hidden && !agent.archived).map(({ id, name, cwd, usedAt }) => ({ id, name, cwd, usedAt }));
 
   unhide(id) {
     const agent = this.#get(id);
@@ -851,7 +852,7 @@ export class Engine extends EventEmitter {
       mode: MODES.includes(chat.mode) ? chat.mode : 'default', model: chat.model, effort: nearestEffort(chat.effort, EFFORTS),
       appMode: chat.mode, appModel: chat.model, appEffort: chat.effort,
       trusted: null, // asked when it is first used here
-      createdAt: chat.createdAt, updatedAt: chat.updatedAt, turns: 0, sessionId: chat.id, sessions: [...chat.before, chat.id],
+      createdAt: chat.createdAt, updatedAt: chat.updatedAt, usedAt: chat.usedAt ?? 0, turns: 0, sessionId: chat.id, sessions: [...chat.before, chat.id],
       imported: true, shared: true, listed: chat.listed === true, title: chat.title, changedAt: chat.updatedAt, syncedAt: 0,
     });
     this.#agents.set(agent.id, agent);
@@ -878,6 +879,11 @@ export class Engine extends EventEmitter {
     agent.changedAt = Math.max(agent.changedAt, chat.updatedAt);
     // Older copies belong to it, so they go too when it is deleted.
     agent.sessions = [...new Set([...chat.before, ...agent.sessions])];
+    if (chat.usedAt > agent.usedAt) {
+      agent.usedAt = chat.usedAt;
+      // At work it changes all the time, and only counts once that is over.
+      if (agent.state !== 'working' && !agent.elsewhere) this.#changed(agent, agent.updatedAt);
+    }
     if (!agent.shared) {
       agent.title = chat.title; // only a guess, so the name given here stays
       return;
@@ -1046,6 +1052,7 @@ export class Engine extends EventEmitter {
       summary: null, // the last summary that was seen in its chat. null: not known
       readAt: 0, // what changedAt was when the chat was last read
       changedAt: 0, // when the saved chat last changed
+      usedAt: 0, // when you or Claude last said something in it, here or elsewhere. 0: nobody has, or not known yet
       draft: { text: '', pictures: [], files: [] },
       added: new Map(), // id -> a picture or file the page has added since the app was opened
       given: [], // where the files are that were handed over in this chat, so reading them is no question
@@ -1061,6 +1068,8 @@ export class Engine extends EventEmitter {
   }
 
   #restore(saved) {
+    // Saved by a version that did not keep this. For an imported chat the first look at Claude's own files says it.
+    const forgotten = saved.usedAt === undefined && !saved.imported;
     const agent = this.#blank({
       id: saved.id,
       name: saved.name,
@@ -1077,6 +1086,7 @@ export class Engine extends EventEmitter {
       trusted: saved.trusted ?? (saved.imported ? null : false),
       createdAt: saved.createdAt,
       updatedAt: saved.updatedAt,
+      usedAt: forgotten ? lastSaid(this.#saves.loadItems(saved.id)) : (saved.usedAt ?? 0),
       turns: saved.turns ?? 0,
       sessionId: saved.sessionId ?? '',
       sessions: saved.sessions ?? [saved.sessionId].filter(Boolean),
@@ -1102,7 +1112,7 @@ export class Engine extends EventEmitter {
     const cut = saved.running ?? [];
     if (saved.state === 'working') this.#note(agent, 'info', 'The app closed while this was running. Send a message to carry on.');
     else if (cut.length) this.#note(agent, 'info', `The app closed while ${listed(cut, 'was', 'were')} still running. Send a message to carry on.`);
-    if (saved.state === 'working' || cut.length) this.#saves.saveAgents(this.#saved); // so this is only said once
+    if (saved.state === 'working' || cut.length || forgotten) this.#saves.saveAgents(this.#saved); // so this is only said, or looked up, once
   }
 
   #saved = () =>
@@ -1122,6 +1132,7 @@ export class Engine extends EventEmitter {
       trusted: agent.trusted,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
+      usedAt: agent.usedAt,
       turns: agent.turns,
       sessionId: agent.sessionId,
       sessions: agent.sessions,
@@ -1167,6 +1178,7 @@ export class Engine extends EventEmitter {
       effort: agent.effort,
       createdAt: agent.createdAt,
       updatedAt: agent.updatedAt,
+      usedAt: agent.usedAt,
       helpers,
       pending: pending && pending.request,
       pendingCount: agent.pendings.size,
@@ -1547,6 +1559,7 @@ export class Engine extends EventEmitter {
       const { item } = live.text;
       if (!item.text) this.#put(agent, item);
       item.text += event.delta.text;
+      agent.usedAt = Date.now();
       this.#keepItems(agent);
       this.emit('event', { type: 'delta', id: agent.id, itemId: item.id, text: event.delta.text });
     } else if (event.type === 'content_block_stop') {
@@ -1582,6 +1595,7 @@ export class Engine extends EventEmitter {
       return;
     }
     if (isLocal) return this.#answer(agent, message.content.map((block) => block.text ?? '').join('\n'), outcome?.kind);
+    if (!isMadeUp(message)) agent.usedAt = Date.now();
     for (const block of message.content) {
       if (block.type === 'text' && block.text) {
         // The finished block replaces the one that was streaming, so a dropped piece never sticks.

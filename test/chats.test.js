@@ -75,8 +75,8 @@ test('chats are listed with their folder, also when the SDK does not know it', a
   const sdk = { listSessions: async (options) => (options?.includeProgrammatic === false ? all.slice(0, 1) : all) };
   const chats = new ClaudeChats({ sdk, home });
   assert.deepEqual(await chats.list(), [
-    { id: 'a', title: 'Real title', cwd: 'C:\\one', mode: '', model: '', effort: '', createdAt: 5, updatedAt: 9, archived: false, byPerson: true, listed: null, before: [] },
-    { id: 'b', title: 'Guess', cwd: 'C:\\my "app"', mode: '', model: '', effort: '', createdAt: 8, updatedAt: 8, archived: false, byPerson: false, listed: null, before: [] },
+    { id: 'a', title: 'Real title', cwd: 'C:\\one', mode: '', model: '', effort: '', createdAt: 5, updatedAt: 9, usedAt: 0, archived: false, byPerson: true, listed: null, before: [] },
+    { id: 'b', title: 'Guess', cwd: 'C:\\my "app"', mode: '', model: '', effort: '', createdAt: 8, updatedAt: 8, usedAt: 0, archived: false, byPerson: false, listed: null, before: [] },
   ]);
 });
 

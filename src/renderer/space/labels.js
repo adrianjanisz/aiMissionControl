@@ -1,6 +1,7 @@
 // HTML labels over the scene. Real buttons, so Tab and Enter work. They sit on whole pixels, keep out of each
 // other's way, and step back when they are far off, behind the hole, or not the subject. Moons have one too: it is there
 // for the keyboard all the time, but only seen while its moon is pointed at, or beside an open chat if there is room.
+import { lastUsed, usedWord } from '../ui/words.js';
 import { STATUS_WORDS, helperWords } from './palette.js';
 import { isCovered } from './pick.js';
 
@@ -105,9 +106,13 @@ export class Labels {
     return label;
   }
 
-  /** Puts an agent's words into its label. Cheap when nothing changed. A system shows its folder once, in the middle. */
+  /**
+   * Puts an agent's words into its label. Cheap when nothing changed, and to be called again as time goes by: a quiet chat
+   * says when it was last used. A system shows its folder once, in the middle.
+   */
   write(label, agent, withFolder = true) {
-    const doing = agent.activity || '';
+    const quiet = agent.status === 'idle' && !agent.activity;
+    const doing = quiet ? usedWord(agent.usedAt, Date.now()) : agent.activity || '';
     if (label.name === agent.name && label.doing === doing && label.status === agent.status && label.cwd === agent.cwd && label.withFolder === withFolder) return;
     if (label.name !== agent.name) {
       label.text.textContent = agent.name;
@@ -129,7 +134,7 @@ export class Labels {
     label.urgent = agent.status === 'needs';
     label.stale = true;
     this.explain(label);
-    label.button.setAttribute('aria-label', [agent.name, STATUS_WORDS[agent.status] ?? agent.status, doing, place && `folder ${place}`].filter(Boolean).join(', '));
+    label.button.setAttribute('aria-label', [agent.name, STATUS_WORDS[agent.status] ?? agent.status, quiet ? lastUsed(agent.usedAt, Date.now()) : doing, place && `folder ${place}`].filter(Boolean).join(', '));
   }
 
   /** What the pointer finds out: the folder's whole path, and the name when that is cut short. */

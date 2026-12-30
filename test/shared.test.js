@@ -266,7 +266,7 @@ test('a hidden chat stays off the map, also after a restart, until it is shown a
   await again.engine.syncChats(chats.list());
   assert.deepEqual(again.names(), []);
   assert.deepEqual(again.events, []);
-  assert.deepEqual(again.engine.hidden(), [{ id: 'a', name: 'Slip app', cwd: folder }]);
+  assert.deepEqual(again.engine.hidden(), [{ id: 'a', name: 'Slip app', cwd: folder, usedAt: 0 }]);
   again.engine.unhide('a');
   assert.deepEqual(again.names(), ['Slip app']);
   await again.engine.watch('a');
