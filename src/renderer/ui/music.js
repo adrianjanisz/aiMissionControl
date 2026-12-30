@@ -47,7 +47,7 @@ export function createMusic({ bridge }) {
   const choose = button({ class: 'model-item', role: 'menuitem', tabindex: -1, onclick: pick }, 'Choose a song from your PC…');
   const problem = h('p', { class: 'problem', role: 'alert', hidden: true });
   const menu = h('div', { class: 'music-menu', role: 'menu', 'aria-label': 'Music', hidden: true }, theme, own, choose, problem);
-  const el = h('div', { class: 'music', role: 'group', 'aria-label': 'Music and sounds' }, mute, slider, opener, menu);
+  const el = h('div', { class: 'music', role: 'group', 'aria-label': 'Music, sounds and map' }, mute, slider, opener, menu);
 
   // --- Volume ---
   function drawVolume() {

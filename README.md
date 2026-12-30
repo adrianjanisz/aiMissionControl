@@ -33,6 +33,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Helpers and background commands are listed above the message box. Click one to see what it has done so far, or stop just that one.
 - While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.
 - If the window ever crashes it comes back by itself, with the same chat open. The agents keep working.
+- The moon at the bottom left lets the map rest while you use other apps, such as a game: it moves less smoothly then, and leaves nearly all of the graphics card to them. It is off until you turn it on.
 - The window opens where you left it, on the same monitor and at the same size.
 - Right-click a text field for Cut, Copy, Paste and spelling suggestions, or a link to copy its address.
 - Point at a reply and press **Copy** below it to copy all of it, the way Claude wrote it.

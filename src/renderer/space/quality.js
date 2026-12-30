@@ -26,6 +26,7 @@ const HELPED = 0.93;    // two levels down have to shorten a frame at least to t
 const PATIENCE = 12;    // seconds on time before a better level gets a try. Longer after each try that failed
 const MOST_PATIENCE = 1800;
 const OFTEN = 66;       // times a second the hole is redone, at least
+const WAKING = 0.5;     // seconds a card that had little to do may take to get up to speed
 
 export class Quality {
   constructor() {
@@ -68,6 +69,13 @@ export class Quality {
     this.lateFor = 0;
     this.goodFor = 0;
     this.early = 0;
+  }
+
+  /** Pictures were drawn less often on purpose, without a tick. What was learned before still counts, the next frames do not. */
+  resume() {
+    if (this.looking) this.look();
+    this.early = 0;
+    this.warmup = Math.max(this.warmup, WAKING);
   }
 
   /** Call once a frame with the real time since the last one. Returns true when the settings changed. */

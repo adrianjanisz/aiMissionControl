@@ -84,6 +84,29 @@ test('a hiccup now and then costs nothing', () => {
   assert.deepEqual(play(quality, 120, { hz: 144, work: 3, hiccup: 300 }).changes, []);
 });
 
+test('after a rest it goes on with what it knew, also when the card needs a moment to get going', () => {
+  const quality = new Quality();
+  play(quality, 30, { hz: 144, work: 8 });
+  const { level, interval, patience } = quality;
+  assert.ok(level > 0);
+  for (let n = 0; n < 10; n++) {
+    quality.resume();
+    const { changes, looks } = play(quality, 0.45, { hz: 144, work: 20 });
+    assert.deepEqual([changes, looks], [[], 0]);
+    assert.deepEqual([play(quality, 1, { hz: 144, work: 8 }).changes, quality.level], [[], level]);
+  }
+  assert.deepEqual([quality.interval, quality.patience], [interval, patience]);
+});
+
+test('a rest in the middle of finding out how fast the display is starts that over', () => {
+  const quality = new Quality();
+  play(quality, 0.05, { hz: 144 });
+  assert.ok(quality.looking);
+  quality.resume();
+  play(quality, 1, { hz: 144 });
+  assert.equal(Math.round(1 / quality.interval), 144);
+});
+
 test('when fewer pixels do not help, the best picture comes back', () => {
   const quality = new Quality();
   play(quality, 9, { hz: 144, work: 0.6, other: 14 });

@@ -1,0 +1,10 @@
+/* The moon next to the bell. */
+
+.eh-ui .rest[aria-pressed='false'] {
+  color: var(--text-faint);
+}
+
+/* The same as for the marks on the map, see space.css. */
+.eh-ui.is-resting .icon-working {
+  animation-timing-function: steps(58);
+}

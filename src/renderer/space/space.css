@@ -194,6 +194,11 @@
   animation: space-turn 1.5s linear infinite;
 }
 
+/* As often as the map is drawn while it rests, or the window would be put together 144 times a second for this alone. */
+.is-resting .space-label-mark {
+  animation-timing-function: steps(36) !important;
+}
+
 .space-label[data-status='done'] .space-label-mark {
   display: block;
   width: 10px;

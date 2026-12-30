@@ -24,6 +24,7 @@ import { World, WorldKit } from './worlds.js';
 
 const CLICK_SLOP = 6;      // pixels a press may wander and still be a click
 const HOLE_REACH = 5.2;    // clickable radius of the hole, in world units
+const NAP = 34;            // ms between two pictures while resting, besides the wait for the display: about 24 a second
 const WRAP = 2400 * Math.PI; // shader clock restarts here, where the slow waves line up
 
 const BACKDROP = /* glsl */ `
@@ -85,6 +86,9 @@ export function createSpace({ container, onSelect, onCore }) {
   let cut = 0;              // calm mode: seconds left of the fade that hides a change of view
   let cutPending = false;
   let frame = 0;
+  let nap = 0;              // while resting: the timer until the next frame is asked for
+  let resting = false;      // fewer pictures, because another app has the focus
+  let woke = false;         // the picture before this one is from then
   let last = 0;
   let lost = false;
   let disposed = false;
@@ -141,6 +145,7 @@ export function createSpace({ container, onSelect, onCore }) {
     quality.forget();
     resize();
     blank = true;
+    hurry();
   });
 
   /* ---------- Agents ---------- */
@@ -440,13 +445,15 @@ export function createSpace({ container, onSelect, onCore }) {
   function render(now) {
     frame = 0;
     if (disposed || lost || document.hidden) return;
-    frame = requestAnimationFrame(render);
+    next();
     const real = last ? (now - last) / 1000 : 1 / 60;
     last = now;
-    if (quality.tick(real) || window.devicePixelRatio !== density) resize();
-    if (quality.looking && !blank) return; // the last picture stays up for a few frames
+    const steady = !resting && !woke; // only then the time since the last frame says something about the display and the card
+    woke = false;
+    if ((steady && quality.tick(real)) || window.devicePixelRatio !== density) resize();
+    if (quality.looking && !blank && !resting) return; // the last picture stays up for a few frames
     blank = false;
-    const dt = Math.min(real, 0.05);
+    const dt = Math.min(real, steady ? 0.05 : 0.25); // a long gap was meant to be, so everything moves on by all of it
     time += dt;
     intro = Math.min(1, intro + dt / 1.2);
 
@@ -487,7 +494,7 @@ export function createSpace({ container, onSelect, onCore }) {
     hole.update(dt, rig.calm ? 0.2 : 1);
 
     const changing = flare > 0.02 || Math.abs(inviting - coreHover) > 0.02; // the parts would differ in brightness
-    hole.render(camera, TAN_HALF, { parts: changing ? 1 : quality.parts, cover: foreground(), still: rig.calm });
+    hole.render(camera, TAN_HALF, { parts: changing || resting ? 1 : quality.parts, cover: foreground(), still: rig.calm });
     renderer.setRenderTarget(post.scene);
     renderer.clear();
     renderer.render(scene, camera);
@@ -517,17 +524,50 @@ export function createSpace({ container, onSelect, onCore }) {
     refit();
   }
 
+  function next() {
+    if (!resting) frame = requestAnimationFrame(render);
+    else {
+      nap = setTimeout(() => {
+        nap = 0;
+        frame = requestAnimationFrame(render);
+      }, NAP);
+    }
+  }
+
+  /** The next picture comes right away instead of after the nap. */
+  function hurry() {
+    if (!nap) return;
+    clearTimeout(nap);
+    nap = 0;
+    frame = requestAnimationFrame(render);
+  }
+
   function start() {
-    if (frame || disposed || lost || document.hidden) return;
+    if (frame || nap || disposed || lost || document.hidden) return;
     last = 0;
     frame = requestAnimationFrame(render);
+  }
+
+  function stop() {
+    cancelAnimationFrame(frame);
+    clearTimeout(nap);
+    frame = nap = 0;
+  }
+
+  function setResting(on) {
+    if (on === resting) return;
+    resting = on;
+    container.classList.toggle('is-resting', on);
+    if (on) return;
+    woke = true;
+    quality.resume();
+    hurry();
   }
 
   function onLost(event) {
     event.preventDefault();
     lost = true;
-    cancelAnimationFrame(frame);
-    frame = 0;
+    stop();
   }
 
   function onRestored() {
@@ -551,10 +591,11 @@ export function createSpace({ container, onSelect, onCore }) {
     sync,
     focus,
     setInset,
+    setResting,
     dispose() {
       if (disposed) return;
       disposed = true;
-      cancelAnimationFrame(frame);
+      stop();
       observer.disconnect();
       motion.removeEventListener('change', readMotion);
       document.removeEventListener('visibilitychange', start);
@@ -583,7 +624,7 @@ export function createSpace({ container, onSelect, onCore }) {
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();
-      container.classList.remove('space', 'is-pointing', 'is-dragging');
+      container.classList.remove('space', 'is-pointing', 'is-dragging', 'is-resting');
     },
     /** For the harness page only: numbers worth looking at. */
     get debug() {
