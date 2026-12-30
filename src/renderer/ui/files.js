@@ -9,18 +9,19 @@ export function createFileTile(file) {
   return { el, name };
 }
 
-/** The files of one message. names(): the elements with their names, so they can be searched. */
+/** The files of one message. names(): the elements with their names, so they can be searched. places(): what opens them. */
 export function createSentFiles() {
   const el = h('div', { class: 'files', hidden: true });
   let drawn;
-  let tiles = [];
+  let tiles = []; // [{ el, name, path }]
   return {
     el,
     names: () => tiles.map((tile) => tile.name),
+    places: () => tiles.map(({ el: tile, path }) => ({ el: tile, name: path })),
     update({ files }) {
       if (files === drawn) return;
       drawn = files;
-      tiles = (files ?? []).map(createFileTile);
+      tiles = (files ?? []).map((file) => ({ ...createFileTile(file), path: file.path }));
       el.hidden = tiles.length === 0;
       el.replaceChildren(...tiles.map((tile) => tile.el));
     },

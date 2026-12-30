@@ -83,3 +83,40 @@
   background: var(--text);
   color: var(--void);
 }
+
+/* Names of files in the conversation that open with a click. */
+
+.eh-ui .file-link {
+  cursor: pointer;
+}
+
+.eh-ui :is(.md, .step) .file-link {
+  text-decoration: underline;
+  text-decoration-color: rgb(255 180 106 / 0.45);
+  text-underline-offset: 3px;
+}
+
+.eh-ui .md .file-link {
+  color: var(--disk);
+}
+
+.eh-ui :is(.md, .step) .file-link:hover {
+  color: var(--disk);
+  text-decoration-color: currentColor;
+}
+
+.eh-ui .msg-user .file-tile.file-link:hover {
+  border-color: var(--text-faint);
+  background: var(--hover);
+}
+
+.eh-ui .link-tip-icon {
+  display: inline-grid;
+  margin-right: 7px;
+  vertical-align: -2px;
+}
+
+.eh-ui .link-tip-icon .icon {
+  width: 14px;
+  height: 14px;
+}

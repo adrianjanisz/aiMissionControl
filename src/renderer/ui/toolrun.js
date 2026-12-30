@@ -5,15 +5,19 @@ import { hasDetail, hasOutput } from './find.js';
 import { summarizeSteps } from './words.js';
 
 const OUTPUT_LIMIT = 40_000;
+const ON_A_FILE = /^(Read|Edit|MultiEdit|NotebookEdit|Write)$/; // their detail is its path, and their title ends with its name
 const STEP_ICON = { running: 'working', ok: 'done', error: 'error' };
 
-function createStep(pictures) {
+function createStep(pictures, links) {
   const mark = h('span', { class: 'step-icon' });
-  const title = h('span', { class: 'step-title' });
+  const doing = h('span');
+  const name = h('span');
+  const title = h('span', { class: 'step-title' }, doing, name);
   const failed = h('span', { class: 'step-failed' }, 'Failed');
   const counts = createCounts();
   const change = createChange();
-  const detail = h('pre', { class: 'step-detail' });
+  const place = h('span', { tabindex: -1 }); // the name above it leads to the same file
+  const detail = h('pre', { class: 'step-detail' }, place);
   const output = h('pre', { class: 'step-output', tabindex: 0 });
   const more = button({ class: 'step-more' });
   const pics = pictures.createShown({ one: [240, 130], few: [160, 96] });
@@ -47,21 +51,25 @@ function createStep(pictures) {
       shown = item;
       el.dataset.status = item.status;
       setIcon(mark, STEP_ICON[item.status] ?? 'done');
-      setText(title, item.title || item.tool);
+      const words = item.title || item.tool;
+      const cut = ON_A_FILE.test(item.tool) ? words.indexOf(' ') + 1 : words.length;
+      setText(doing, words.slice(0, cut));
+      setText(name, words.slice(cut));
       failed.hidden = item.status !== 'error';
       detail.hidden = !hasDetail(item);
-      setText(detail, item.detail);
+      setText(place, item.detail);
       counts.set(item.change?.added ?? 0, item.change?.removed ?? 0);
       change.set(item.change);
       output.hidden = !hasOutput(item);
       showOutput(item);
       pics.update(item);
+      if (ON_A_FILE.test(item.tool) && item.status !== 'running') links?.find(item, [name, place].map((el) => ({ el, name: item.detail })));
     },
   };
 }
 
 /** block: { items: Map<id, tool item>, open: boolean } */
-export function createToolRun(block, pictures) {
+export function createToolRun(block, pictures, links) {
   const label = h('span', { class: 'run-label' });
   const failed = h('span', { class: 'run-failed' });
   const counts = createCounts();
@@ -93,7 +101,7 @@ export function createToolRun(block, pictures) {
     }
     visible.forEach((item, n) => {
       let step = steps.get(item.id);
-      if (!step) steps.set(item.id, (step = createStep(pictures)));
+      if (!step) steps.set(item.id, (step = createStep(pictures, links)));
       step.update(item);
       if (body.children[n] !== step.el) body.insertBefore(step.el, body.children[n] ?? null);
     });

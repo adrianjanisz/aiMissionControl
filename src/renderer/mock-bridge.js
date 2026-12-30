@@ -1,5 +1,6 @@
 // Fake agents that behave like real ones, for `npm run demo` and the harness pages. Never talks to Claude.
 import { EFFORTS, USUAL_EFFORT, nearestEffort } from './efforts.js';
+import { readName } from './file-names.js';
 import { drawPicture } from './mock-pictures.js';
 
 const MIN = 60_000;
@@ -556,6 +557,14 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     },
     openLink: async () => {},
     linkMenu: async () => {},
+    findFiles: async (id, names) =>
+      names.map((name) => {
+        const { path } = readName(name) ?? {};
+        if (!path || !/\.(md|js|html|png|pdf|luau)$/.test(path)) return null;
+        return { path: /^[A-Z]:/.test(path) ? path : `C:\\Users\\you\\Documents\\${agents.get(id).name}\\${path}`, folder: false };
+      }),
+    openFile: async () => {},
+    fileMenu: async () => {},
     speech: async () => ({ ...speech }),
     async speechDownload() {
       if (speech.state === 'downloading' || speech.state === 'ready') return;

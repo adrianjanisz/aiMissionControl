@@ -1,6 +1,7 @@
 // Everything that floats over the scene. The scene and this layer only talk through the store.
-import { h, setText } from './dom.js';
+import { h, setIcon, setText } from './dom.js';
 import { createForm } from './create.js';
+import { fileOf, placeWords } from './file-links.js';
 import { createHidden } from './hidden.js';
 import { createLimits } from './limits.js';
 import { linkAddress } from './markdown.js';
@@ -59,21 +60,28 @@ function createAnnouncer(store) {
   return el;
 }
 
-/** Shows where a link really goes, with the site itself standing out. */
+/** Shows where a link really goes, with the site itself standing out. For a file: where it is, with its name standing out. */
 function createLinkTip(root) {
+  const mark = h('span', { class: 'link-tip-icon' });
   const host = h('strong');
   const start = h('span');
   const rest = h('span');
-  const el = h('div', { class: 'link-tip', role: 'tooltip', id: 'link-tip', hidden: true }, start, host, rest);
+  const el = h('div', { class: 'link-tip', role: 'tooltip', id: 'link-tip', hidden: true }, mark, start, host, rest);
+
+  function siteWords(url) {
+    // Whatever stands before an @ is not the site, so it stays as quiet as the rest.
+    const extra = url.username || url.password;
+    return [extra ? url.href.slice(0, url.href.indexOf('@') + 1) : `${url.protocol}//`, url.host, url.pathname + url.search + url.hash];
+  }
 
   function show(link) {
     const url = linkAddress(link);
-    if (!url) return;
-    // Whatever stands before an @ is not the site, so it stays as quiet as the rest.
-    const extra = url.username || url.password;
-    setText(start, extra ? url.href.slice(0, url.href.indexOf('@') + 1) : `${url.protocol}//`);
-    setText(host, url.host);
-    setText(rest, url.pathname + url.search + url.hash);
+    const file = fileOf(link);
+    if (!url && !file) return;
+    mark.hidden = !file;
+    if (file) setIcon(mark, file.folder ? 'folder' : 'file');
+    const words = file ? placeWords(file) : siteWords(url);
+    [start, host, rest].forEach((part, n) => setText(part, words[n]));
     el.hidden = false;
     link.setAttribute('aria-describedby', 'link-tip');
     const at = link.getClientRects()[0] ?? link.getBoundingClientRect();
@@ -84,7 +92,7 @@ function createLinkTip(root) {
   }
   const hide = () => (el.hidden = true);
   const over = (event) => {
-    const link = event.target.closest?.('.link');
+    const link = event.target.closest?.('.link, .file-link');
     if (link) show(link);
     else hide();
   };

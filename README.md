@@ -44,6 +44,7 @@ Paste a screenshot into the message box (Ctrl+V), drop files or folders on the c
 
 - Pictures are PNG, JPEG, GIF or WebP. Large ones are made smaller first, to what Claude can see.
 - Other files stay where they are, and Claude reads them there. It does not ask first, because you handed them over. It still asks before it changes them.
+- Click the name of a file in the conversation to open it. Code opens in VS Code when you have it, else in Notepad. Programs and scripts are never run: you see them in their folder, or as text. Right-click a name to copy its path.
 
 The chat shows the pictures you sent and the ones Claude looked at. Click one to see it large, and use the arrow keys for the next.
 

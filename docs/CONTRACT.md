@@ -12,7 +12,8 @@ src/main/       Node side: window, agent engine, saving to disk
   limits.js     How much of the Claude plan is used, and when to ask for it
   pictures.js   Pictures in the chats: checks them, keeps them once, one folder per agent
   attached.js   Files and folders that go along with a message: where they are, how Claude hears of them, what it may read
-  context-menu.js  What a right-click offers in text fields, on selected text and on links
+  open-file.js  Finds the files Claude writes about, and opens them without ever running one
+  context-menu.js  What a right-click offers in text fields, on selected text, on links and on names of files
   notices.js    Notifications, one at a time, so a click opens the right chat
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
@@ -182,6 +183,11 @@ send(id, text, pictures?: string[], files?: string[]): Promise<void>
 prepare(id): Promise<void>
   // a message for this agent is being written, so Claude can start already. Nothing is sent, and it does nothing when Claude
   // is running or something has to be asked first
+findFiles(id, names: string[]): Promise<({ path, folder: boolean } | null)[]>
+  // Which of these are files or folders: in the agent's folder, or anywhere when the path is in full. At most 200. A name can end
+  // with a line: "src/app.js:12"
+openFile(id, name): Promise<void>    // the name as it was written. Rejects when there is no such file
+fileMenu(id, name, { x, y, selected }): Promise<void> // the menu for a right click on it
 addPicture(id, { name, data: ArrayBuffer }): Promise<Picture> // for the next message. PNG, JPEG, GIF or WebP
 removePicture(id, pictureId): Promise<void> // one that was not sent after all
 addFile(id, file): Promise<File>     // for the next message. file is what the browser gives for one that was dropped, pasted or chosen
@@ -282,6 +288,16 @@ Any other file or folder goes along with a message as its path, because Claude C
   out, because it would fill the chat, and Claude reads what it needs.
 - In Manual, Claude does not ask before it reads these files (Read, Grep and Glob), only in that chat and only exactly
   those or what is inside those folders, wherever links lead. Changing them, and commands that read them, are asked about.
+
+Names of files in replies (inline code, and links that do not lead to the web), in steps and on the tiles open with a click.
+
+- The page asks which ones are really there (`file-links.js`): once for all the names that came onto the page together, never
+  while a reply is still coming in, and again when the chat is opened again.
+- `open-file.js` decides everything again when one is opened. Nothing is ever run: only a list of kinds goes to its usual
+  program, other text opens in VS Code (at its line) or else Notepad, and the rest is only shown in its folder. Links are
+  followed first, so the kind is that of the real file. Paths to other computers are not even looked at, because asking a
+  server for a file tells it who is asking.
+- Tests set `globalThis.startProgram` in the main process, so they never start an editor.
 
 ## Chats that the Claude app uses too
 

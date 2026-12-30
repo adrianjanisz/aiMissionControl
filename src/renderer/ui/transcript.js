@@ -10,7 +10,7 @@ const CHUNK = 50;
 const TRIM_AT = 200;
 const LONG = 10_000; // ms. How long something takes before it is worth saying
 
-function createUserMessage(block, pictures) {
+function createUserMessage(block, pictures, links) {
   const text = h('div', { class: 'msg-user-text' });
   const shown = pictures.createShown({ one: [280, 210], few: [160, 96], crowd: [110, 64] });
   const files = createSentFiles();
@@ -20,6 +20,7 @@ function createUserMessage(block, pictures) {
     const [item] = block.items.values();
     shown.update(item);
     files.update(item);
+    links?.find(item, files.places());
     text.hidden = item.text === '';
     setText(text, item.text);
     if (item.at) text.title = new Date(item.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
@@ -28,13 +29,14 @@ function createUserMessage(block, pictures) {
   return { el, update, parts: () => [...files.names(), text] };
 }
 
-function createReply(block) {
+function createReply(block, pictures, links) {
   const body = createMarkdown();
   const el = h('div', { class: 'msg-agent' }, body.el);
   const update = () => {
     const [item] = block.items.values();
-    if (item.streaming) body.update(item.text);
-    else body.finish(item.text);
+    if (item.streaming) return body.update(item.text);
+    body.finish(item.text);
+    links?.find(item, body.names());
   };
   update();
   return { el, update, parts: () => [body.el] };
@@ -59,11 +61,11 @@ const VIEWS = { user: createUserMessage, assistant: createReply, tool: createToo
 const isBlank = (item) => item.kind === 'assistant' && !item.text.trim();
 
 /**
- * pictures: see createPictures in pictures.js
+ * pictures: see createPictures in pictures.js. links: see createFileLinks in file-links.js
  * loadOlder() puts what was said before in front with prepend(), and resolves with whether there can be more
  * onDraw(redrawn) is called when something else can be in view
  */
-export function createTranscript(pictures, { loadOlder = async () => false, onDraw = () => {} } = {}) {
+export function createTranscript(pictures, { links = null, loadOlder = async () => false, onDraw = () => {} } = {}) {
   const list = h('div', { class: 'talk-list' });
   const top = createTop({ retry: () => askOlder() });
   const message = h('div', { class: 'talk-message', hidden: true });
@@ -115,7 +117,7 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
   function draw(from, to) {
     const piece = document.createDocumentFragment();
     for (const block of blocks.slice(from, to)) {
-      block.view = (VIEWS[block.kind] ?? createNotice)(block, pictures);
+      block.view = (VIEWS[block.kind] ?? createNotice)(block, pictures, links);
       piece.append(block.view.el);
     }
     return piece;
@@ -293,6 +295,7 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
      */
     show(items, { more = null } = {}) {
       cancelAnimationFrame(frame);
+      links?.forget();
       asking = null;
       older = more;
       frame = 0;

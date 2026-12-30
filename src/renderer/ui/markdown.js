@@ -2,12 +2,14 @@
 // and it always goes through DOMPurify with a short allowlist.
 import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
+import { nameInLink } from '../file-names.js';
 import { button, copyText, h, icon } from './dom.js';
 
 const escapeHtml = (text) =>
   text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 // Harmless inline tags people do type in markdown. Any other tag is shown as the text it is.
+const WEB = /^https?:/i;
 const PLAIN_TAG = /^<\/?(?:br|b|i|em|strong|s|del|sub|sup|kbd)\s*\/?>$/i;
 
 const markdown = new Marked({
@@ -29,7 +31,11 @@ const markdown = new Marked({
     },
     // Nothing is fetched on the page's behalf: a picture becomes a link to it.
     image({ href, text }) {
-      return `<a href="${escapeHtml(href)}">${escapeHtml(text || 'Picture')}</a>`;
+      return `<a ${WEB.test(href) ? 'href' : 'data-file'}="${escapeHtml(WEB.test(href) ? href : nameInLink(href))}">${escapeHtml(text || 'Picture')}</a>`;
+    },
+    // A link that does not lead to the web can only be a file on this PC.
+    link({ href, tokens }) {
+      return WEB.test(href) ? false : `<a data-file="${escapeHtml(nameInLink(href))}">${this.parser.parseInline(tokens)}</a>`;
     },
     // The panel's own heading comes first, so headings in a message start one level down.
     heading({ tokens, depth }) {
@@ -50,8 +56,8 @@ const ALLOWED = {
     'p', 'br', 'strong', 'b', 'em', 'i', 'del', 's', 'sub', 'sup', 'kbd', 'code', 'pre', 'blockquote', 'hr', 'span',
     'ul', 'ol', 'li', 'h3', 'h4', 'h5', 'h6', 'a', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
   ],
-  ALLOWED_ATTR: ['href', 'start', 'align', 'data-lang', 'data-task'],
-  ADD_URI_SAFE_ATTR: ['start', 'align', 'data-lang', 'data-task'],
+  ALLOWED_ATTR: ['href', 'start', 'align', 'data-lang', 'data-task', 'data-file'],
+  ADD_URI_SAFE_ATTR: ['start', 'align', 'data-lang', 'data-task', 'data-file'],
   ALLOWED_URI_REGEXP: /^https?:\/\//i,
   ALLOW_DATA_ATTR: false,
   ALLOW_ARIA_ATTR: false,
@@ -78,7 +84,7 @@ function toLink(anchor) {
     // Not an address.
   }
   const safe = url && (url.protocol === 'https:' || url.protocol === 'http:');
-  const link = safe ? h('span', { class: 'link', role: 'link', tabindex: 0 }) : h('span');
+  const link = safe ? h('span', { class: 'link', role: 'link', tabindex: 0 }) : h('span', { 'data-file': anchor.getAttribute('data-file') });
   link.append(...anchor.childNodes);
   if (safe) addresses.set(link, url);
   anchor.replaceWith(link);
@@ -193,6 +199,11 @@ export function createMarkdown() {
   return {
     el,
     update,
+    /** What can be the name of a file: [{ el, name }]. */
+    names: () =>
+      [...el.querySelectorAll('[data-file], :not(pre) > code')]
+        .filter((node) => !node.parentElement.closest('.link, [data-file]'))
+        .map((node) => ({ el: node, name: node.getAttribute('data-file') ?? node.textContent })),
     /** Draws it all again: a link defined at the end can change text far above it. */
     finish(text) {
       if (/^ {0,3}\[[^\]]+\]:/m.test(text)) {

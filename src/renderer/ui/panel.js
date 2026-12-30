@@ -2,6 +2,7 @@
 import { createComposer } from './composer.js';
 import { createDeletion } from './deletion.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
+import { createFileLinks, openFiles } from './file-links.js';
 import { createHelpers } from './helpers.js';
 import { createMemory } from './memory.js';
 import { createModelPicker } from './model.js';
@@ -49,7 +50,9 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
 
   // --- Body ---
   const viewer = createViewer();
+  const links = () => createFileLinks({ bridge, owner: () => current });
   const transcript = createTranscript(createPictures({ viewer, owner: () => current, items: () => store.items(current) }), {
+    links: links(),
     loadOlder: () => store.loadOlder(current),
     onDraw: (redrawn) => search.drawn(redrawn),
   });
@@ -73,10 +76,11 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const helpers = createHelpers({
     store,
     bridge,
-    transcript: createTranscript(createPictures({ viewer, owner: () => current, items: () => store.helperItems })),
+    transcript: createTranscript(createPictures({ viewer, owner: () => current, items: () => store.helperItems }), { links: links() }),
     onClosed: () => composer.input.focus({ preventScroll: true }),
   });
   transcript.el.append(helpers.view);
+  openFiles(transcript.el, { bridge, attempt });
   // What the next reply runs with, next to where it is asked for.
   const mode = h('select', { class: 'select quiet', 'aria-label': 'Permissions' }, MODES.map((entry) => h('option', { value: entry.value, title: entry.about }, entry.label)));
   const picker = createModelPicker({

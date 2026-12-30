@@ -9,7 +9,7 @@ import { Attached } from './attached.js';
 import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
-import { editMenu, linkMenu, webAddress } from './context-menu.js';
+import { editMenu, fileMenu, linkMenu, webAddress } from './context-menu.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
@@ -18,6 +18,7 @@ import { Limits } from './limits.js';
 import { adoptFolder, NAME, OLD_NAME } from './moving.js';
 import { Music, SONG_TYPES } from './music.js';
 import { Notices } from './notices.js';
+import { findFile, findFiles, openFile, startProgram } from './open-file.js';
 import { Pictures } from './pictures.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { askQuietly } from './quiet.js';
@@ -77,6 +78,8 @@ const text = (value, max) => {
   if (typeof value !== 'string' || value.length > max) throw new Error('That text is missing or too long.');
   return value;
 };
+// Tests put something else in its place, so they never start an editor.
+const start = (program, args) => (globalThis.startProgram ?? startProgram)(program, args);
 const optional = (value, max) => (value === undefined || value === null ? '' : text(value, max));
 
 /** Ids of pictures or files. The page never sends more than fit in one message. */
@@ -163,8 +166,21 @@ const calls = {
       copy: (address) => clipboard.writeText(address),
       open: (address) => shell.openExternal(address),
     });
-    const zoom = win.webContents.getZoomFactor();
-    popUp(items, { x: at?.x * zoom, y: at?.y * zoom });
+    popUpAt(items, at);
+  },
+  findFiles: (id, names) => findFiles(names, engine.folder(text(id, 100))),
+  openFile: (id, name) => openFile(text(name, 1_000), engine.folder(text(id, 100)), { shell, start }),
+  async fileMenu(id, name, at) {
+    const file = await findFile(text(name, 1_000), engine.folder(text(id, 100)));
+    if (!file) throw new Error('it is not there any more.');
+    const items = fileMenu({
+      selected: at?.selected === true,
+      contents: win.webContents,
+      open: () => calls.openFile(id, name).catch((error) => console.error(`Could not open a file: ${error.message}`)),
+      show: () => shell.showItemInFolder(file.path),
+      copy: () => clipboard.writeText(file.path),
+    });
+    popUpAt(items, at);
   },
   limits: () => limits.current,
   auth: () => account.current,
@@ -332,6 +348,12 @@ const TITLE_BAR = { color: 'rgba(0, 0, 0, 0)', symbolColor: '#a9b3c4', height: 4
 function popUp(items, { x, y, menuSourceType }) {
   if (!items.length || !Number.isFinite(x) || !Number.isFinite(y)) return;
   Menu.buildFromTemplate(items).popup({ window: win, x: Math.round(x), y: Math.round(y), sourceType: menuSourceType });
+}
+
+/** The same for a place the page names, which knows nothing of the zoom. */
+function popUpAt(items, at) {
+  const zoom = win.webContents.getZoomFactor();
+  popUp(items, { x: at?.x * zoom, y: at?.y * zoom });
 }
 
 function createWindow() {

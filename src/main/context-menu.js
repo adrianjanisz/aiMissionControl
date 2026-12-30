@@ -52,3 +52,13 @@ export function linkMenu(link, { selected, contents, copy, open }) {
     ...(selected ? [LINE, { label: 'Copy', accelerator: 'Ctrl+C', click: () => contents.copy() }] : []),
   ];
 }
+
+/** The menu for a file or folder that is named in the conversation. */
+export function fileMenu({ selected, contents, open, show, copy }) {
+  return [
+    { label: 'Open', click: () => open() },
+    { label: 'Show in folder', click: () => show() },
+    { label: 'Copy path', click: () => copy() },
+    ...(selected ? [LINE, { label: 'Copy', accelerator: 'Ctrl+C', click: () => contents.copy() }] : []),
+  ];
+}
