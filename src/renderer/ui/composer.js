@@ -69,6 +69,12 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
     if (agentId === id) show();
   }
 
+  /** Puts a message that comes back above what was written since. */
+  function putInFront(agentId, { text, pictures, files }) {
+    const since = drafts.get(agentId);
+    setDraft(agentId, { text: [text, since.text].filter(Boolean).join('\n\n'), pictures: [...pictures, ...since.pictures], files: [...files, ...since.files] });
+  }
+
   async function submit() {
     if (id === null || locked || dictation.active) return;
     const to = id;
@@ -95,9 +101,8 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
       try {
         await onSend(to, text, pictures.map((picture) => picture.id), files.map((file) => file.id));
       } catch (reason) {
-        const since = drafts.get(to);
         problems.set(to, `Not sent: ${explain(reason, 'something went wrong. Try again.')}`);
-        setDraft(to, { text: [text, since.text].filter(Boolean).join('\n\n'), pictures: [...pictures, ...since.pictures], files: [...files, ...since.files] });
+        putInFront(to, { text, pictures, files });
       }
     });
   }
@@ -138,6 +143,13 @@ export function createComposer({ bridge, viewer, onSend, onStop, onWrite, blocke
   return {
     el,
     input,
+    /** A message you went back to, to be changed and sent again. */
+    takeBack(agentId, message) {
+      putInFront(agentId, message);
+      if (agentId !== id) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(message.text.length, message.text.length);
+    },
     /** Files can be dropped anywhere on this element. */
     takeDrops: (place) => attachments.listen(place, input),
     /** True while someone is in the middle of writing, so nothing should take the focus away. */

@@ -369,6 +369,19 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     );
   }
 
+  /** What Claude still knows word for word. */
+  const sinceShortened = (id) => {
+    const list = items.get(id) ?? [];
+    return list.slice(list.findLastIndex((item) => item.tone === 'divider') + 1);
+  };
+
+  function takenBack(id, itemId) {
+    const list = items.get(id);
+    const at = list.findIndex((item) => item.id === itemId);
+    const gone = list.slice(at);
+    return { at, gone, edits: gone.filter((item) => item.change) };
+  }
+
   const added = new Map(); // id -> a picture or file from the message box
   const kept = (ids) => (ids ?? []).map((id) => added.get(id));
 
@@ -476,6 +489,37 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       return file;
     },
     removeFile: async () => {},
+    places: async (id) => sinceShortened(id).filter((item) => item.kind === 'user').map((item) => item.id),
+    async lookBack(id, itemId) {
+      await wait(700);
+      const { gone, edits } = takenBack(id, itemId);
+      const count = (kind) => gone.filter((item) => item.kind === kind).length;
+      const sum = (what) => edits.reduce((total, item) => total + item.change[what], 0);
+      const names = [...new Set(edits.map((item) => item.detail))];
+      return {
+        messages: count('user'), steps: count('tool'), edits: edits.length > 0, first: items.get(id)[0].id === itemId, shared: false,
+        files: names.length ? { names, added: sum('removed'), removed: sum('added'), missed: 0 } : null, unsure: false,
+      };
+    },
+    async goBack(id, itemId, { files }) {
+      await wait(900);
+      const { at, gone, edits } = takenBack(id, itemId);
+      items.get(id).splice(at);
+      const say = (item) => put(id, { id: uid('i'), kind: 'notice', tone: 'info', at: Date.now(), ...item });
+      const undone = files && edits.length > 0;
+      say({ text: `You went back to an earlier message. Claude no longer knows what came after it.${edits.length && !undone ? ' The files stay as they are now.' : ''}` });
+      if (undone) say({ text: `${edits[0].detail} is as it was before “${gone[0].text.slice(0, 40)}”.`, other: `You put ${edits[0].detail} back.`, copies: uid('copies'), back: false });
+      patch(id, { status: 'idle', activity: '' });
+      emit({ type: 'history', id });
+      const { text, pictures = [], files: attached = [] } = gone[0];
+      for (const one of [...pictures, ...attached]) added.set(one.id, one);
+      return { text, pictures, files: attached };
+    },
+    async putBack(id, itemId) {
+      await wait(400);
+      const item = items.get(id).find((other) => other.id === itemId);
+      put(id, { ...item, back: !item.back, text: item.other, other: item.text });
+    },
     async interrupt(id) {
       runs.delete(id);
       put(id, { id: uid('i'), kind: 'notice', tone: 'info', text: 'You stopped this turn.', at: Date.now() });

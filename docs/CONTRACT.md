@@ -14,6 +14,8 @@ src/main/       Node side: window, agent engine, saving to disk
   attached.js   Files and folders that go along with a message: where they are, how Claude hears of them, what it may read
   open-file.js  Finds the files Claude writes about, and opens them without ever running one
   context-menu.js  What a right-click offers in text fields, on selected text, on links and on names of files
+  rewind.js     Going back to an earlier message: which ones, and what happened to files since then
+  copies.js     Files as they were right before they were changed back, one folder per agent
   notices.js    Notifications, one at a time, so a click opens the right chat
   window-state.js  Where the window was and how big, kept in window.json in the data folder
   zoom.js       Makes the text and controls larger with the browser's own zoom, as far as the window has room
@@ -138,7 +140,10 @@ type Item =
       status: 'running' | 'ok' | 'error'; output: string; at: number;
       pictures?: Picture[];    // the ones Claude looked at
       change?: Change }        // it edits a file
-  | { id: string; kind: 'notice'; tone: 'info' | 'error' | 'divider'; text: string; at: number }; // divider: a line across the chat
+  | { id: string; kind: 'notice'; tone: 'info' | 'error' | 'divider'; text: string; at: number; // divider: a line across the chat
+      copies?: string;         // it tells of files that were changed back, and putBack can swap that
+      back?: boolean;          // they have been put back, so the next swap undoes them again
+      other?: string }         // what `text` becomes then
 
 interface Picture {        // shown from /picture/<agentId>/<id>
   id: string;              // made from what is in it, plus .png, .jpg, .gif or .webp
@@ -194,6 +199,13 @@ addFile(id, file): Promise<File>     // for the next message. file is what the b
 removeFile(id, fileId): Promise<void> // one that was not sent after all
 draft(id): Promise<Draft>            // what was written in this chat and not sent. It goes when the chat is deleted, not when it is hidden
 saveDraft(id, { text, pictures: string[], files: string[] }): Promise<void> // send() clears it by itself, and leaves it when sending fails
+places(id): Promise<string[]>        // the user items Claude can go back to. None while it is at work, here or in the Claude app
+lookBack(id, itemId): Promise<LookBack> // what going back there would do. Nothing changes
+goBack(id, itemId, { files: boolean }): Promise<Draft>
+  // Claude forgets this message and what came after it, and with files: true its file changes are undone. Resolves with what
+  // was in the message, after { type: 'history' }. When it rejects, the chat is as before, and so are
+  // the files, unless the reason names ones that could not be put back
+putBack(id, itemId): Promise<void>   // for a notice with `copies`: swaps the files for what was in them. Again swaps them back
 interrupt(id): Promise<void>         // ends the turn. What runs in the background goes on
 helper(id, helperId): Promise<Item[]>
   // What a helper has done so far, starting with what Claude asked it to do. Only the newest 200 are held, and none
@@ -241,6 +253,21 @@ onEvent(cb): () => void
   // { type: 'zoom', percent, full }  the user changed the zoom. full: they want more, but the window has no room for it
 
 interface Draft { text: string; pictures: Picture[]; files: File[] }
+
+interface LookBack {
+  messages: number;        // how many of the user's messages go, this one too
+  steps: number;           // and steps
+  first: boolean;          // nothing comes before it, so Claude starts a new chat
+  shared: boolean;         // the Claude app has this chat too
+  edits: boolean;          // Claude did something since then that can have changed files
+  files: null | {          // null: there are no copies from then, or it could not be checked (`unsure`)
+    names: string[];       // the files that would change, without the agent's folder
+    added: number;         // lines that would come back
+    removed: number;       // and go
+    missed: number;        // files Claude could not copy, so they stay
+  };
+  unsure: boolean;
+}
 
 interface Speech {
   state: 'missing' | 'downloading' | 'ready' | 'failed';
@@ -325,6 +352,25 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
 - Changes are noticed by watching `projects` and `sessions` in `~/.claude`. Those files only say when to look; what
   they mean always comes from the SDK or the command.
 - The Claude app can write its own title back over a new name, so `oldTitle` is ignored after a rename here.
+
+## Going back to an earlier message
+
+- A message is sent with the id of its item, and Claude Code uses that for the row in its file. Messages of older versions are
+  found by their words and time. What the page may offer always comes from that file (`placesIn`).
+- The chat goes on in the same file: the next process is started with `resume` and `resumeSessionAt`, the last row Claude still
+  knows. The file only leaves the old way when that message is written, and keeps the old one. Until then the agent remembers it
+  (`rewound`, saved too), and `leftOf` cuts what is read from the file. If the Claude app went on with the old way meanwhile,
+  that counts, and the chat says so.
+- Before the first message there is nothing to resume at. Then the next message starts a new session, and a chat that the
+  Claude app has too parts from it as after `/clear`.
+- Not possible: messages from before Claude shortened the chat, the first one after a summary if that comes right before it
+  (what Claude kept word for word would stay), messages read in the middle of a turn, and `/clear` and `/compact` themselves.
+- Files are undone by Claude Code (`enableFileCheckpointing`, `rewindFiles`), through the open process or a silent one with
+  `persistSession: false`, which leaves the chat's file alone. It knows the files Claude edited itself: not what commands
+  changed, nor new files made by a helper.
+- `copies.js` first copies what is in those files to `undone/<agentId>/<time>/` in the data folder. If undoing fails, they are
+  put back. `putBack` swaps the two states, so nothing is lost either way. They go after 30 days, or with the chat.
+- Nothing else can happen in the chat meanwhile (`rewinding`), and the app waits for it before it closes.
 
 ## Commands
 

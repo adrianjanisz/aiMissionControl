@@ -39,6 +39,16 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - **Hide from map** only takes a chat off the map. Bring it back under "hidden" in the title bar.
 - **Delete chat** moves the chat, Claude's memory of it and the folder the app made to the Recycle Bin. A folder you chose yourself is never deleted.
 
+## Go back to an earlier message
+
+Point at one of your own messages and press the arrow next to it (Tab gets there too). Claude forgets that message and everything after it, and the message goes back into the message box, so you can change it and send it again.
+
+- It first shows which files would go back to how they were, and asks. Untick the box to leave the files alone.
+- Only files Claude edited itself can be undone. What commands or helpers changed stays, and so do files from before this version of the app.
+- Your own changes in those files are undone too, so the app keeps a copy of them first. **Put the files back** in the chat brings everything back. The copies stay in `%APPDATA%/AI Mission Control/undone` for 30 days, or until you delete the chat.
+- There is no arrow while Claude is at work, on messages from before Claude shortened the chat, and on ones it read in the middle of a step.
+- For a chat that is also in the Claude app, the app still shows everything until you send your next message here. If you go back to its very first message, the two go separate ways.
+
 ## Pictures and files
 
 Paste a screenshot into the message box (Ctrl+V), drop files or folders on the chat, or press the paper clip. Everything works: PDF, Word, text, code, archives. Up to 20 pictures and 20 other files in one message.

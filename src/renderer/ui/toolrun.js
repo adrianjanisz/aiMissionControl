@@ -69,7 +69,7 @@ function createStep(pictures, links) {
 }
 
 /** block: { items: Map<id, tool item>, open: boolean } */
-export function createToolRun(block, pictures, links) {
+export function createToolRun(block, pictures, { links }) {
   const label = h('span', { class: 'run-label' });
   const failed = h('span', { class: 'run-failed' });
   const counts = createCounts();

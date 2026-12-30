@@ -3,6 +3,7 @@ import { createComposer } from './composer.js';
 import { createDeletion } from './deletion.js';
 import { button, explain, h, icon, setIcon, setText } from './dom.js';
 import { createFileLinks, openFiles } from './file-links.js';
+import { createGoBack } from './goback.js';
 import { createHelpers } from './helpers.js';
 import { createMemory } from './memory.js';
 import { createModelPicker } from './model.js';
@@ -51,10 +52,12 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   // --- Body ---
   const viewer = createViewer();
   const links = () => createFileLinks({ bridge, owner: () => current });
+  const goBack = createGoBack({ store, bridge, onText: (id, message) => composer.takeBack(id, message) });
   const transcript = createTranscript(createPictures({ viewer, owner: () => current, items: () => store.items(current) }), {
     links: links(),
     loadOlder: () => store.loadOlder(current),
     onDraw: (redrawn) => search.drawn(redrawn),
+    goBack,
   });
   const search = createSearch({ store, transcript, onClose: () => composer.input.focus({ preventScroll: true }) });
   const asks = h('div', { class: 'asks', hidden: true });
@@ -407,6 +410,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   }
 
   async function load(id) {
+    goBack.reset();
     if (store.isLoaded(id)) {
       transcript.show(store.items(id), { more: store.hasOlder(id) });
       sayIfEmpty();
@@ -490,10 +494,12 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     if (change.type === 'agent') {
       drawHeader();
       drawRequest();
+      goBack.look();
       seen(false);
     } else if (change.type === 'helper') {
       if (store.helper) search.close(false); // its steps lie over the conversation
     } else if (change.type === 'items') {
+      goBack.reset();
       transcript.show(store.items(current), { more: store.hasOlder(current) });
       sayIfEmpty();
       search.reloaded();
@@ -502,6 +508,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
       search.grown();
     } else if ((change.type === 'item' || change.type === 'delta') && store.isLoaded(current)) {
       transcript.put(change.item);
+      if (change.type === 'item') goBack.look(true);
     }
   });
   window.addEventListener('focus', () => seen(false));
@@ -513,7 +520,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     search: () => current !== null && startSearch(),
     /** One step back inside the panel. False when there is nothing left to close but the panel itself. */
     back() {
-      if (picker.close() || closeMenu()) return true;
+      if (picker.close() || closeMenu() || goBack.back()) return true;
       if (!nameInput.hidden) {
         endRename(false);
         return true;

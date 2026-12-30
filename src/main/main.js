@@ -10,6 +10,7 @@ import { ClaudeChats } from './chats.js';
 import { ClaudeApp } from './claude-app.js';
 import { Account, agentEnv, CLAUDE, toModels } from './claude.js';
 import { editMenu, fileMenu, linkMenu, webAddress } from './context-menu.js';
+import { Copies } from './copies.js';
 import { claudeFiles, claudeHome, countFiles, isOwnFolder, trashPatiently } from './deleting.js';
 import { Engine } from './engine.js';
 import { ROOT } from './files.js';
@@ -130,6 +131,10 @@ const calls = {
   draft: (id) => engine.draft(text(id, 100)),
   saveDraft: (id, draft) =>
     engine.saveDraft(text(id, 100), { text: text(draft?.text, 200_000), pictures: pictureIds(draft?.pictures), files: fileIds(draft?.files) }),
+  places: (id) => engine.places(text(id, 100)),
+  lookBack: (id, itemId) => engine.lookBack(text(id, 100), text(itemId, 200)),
+  goBack: (id, itemId, choice) => engine.goBack(text(id, 100), text(itemId, 200), { files: choice?.files === true }),
+  putBack: (id, itemId) => engine.putBack(text(id, 100), text(itemId, 200)),
   interrupt: (id) => engine.interrupt(text(id, 100)),
   helper: (id, helperId) => engine.helper(text(id, 100), text(helperId, 200)),
   stopHelper: (id, helperId) => engine.stopHelper(text(id, 100), text(helperId, 200)),
@@ -291,6 +296,7 @@ function startEngine() {
     chats,
     pictures,
     attached: new Attached(path.join(app.getPath('userData'), 'files'), { temp: app.getPath('temp') }),
+    copies: new Copies(path.join(app.getPath('userData'), 'undone')),
     options: claude,
   });
 

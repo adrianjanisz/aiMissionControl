@@ -10,11 +10,12 @@ const CHUNK = 50;
 const TRIM_AT = 200;
 const LONG = 10_000; // ms. How long something takes before it is worth saying
 
-function createUserMessage(block, pictures, links) {
+function createUserMessage(block, pictures, { links, goBack }) {
   const text = h('div', { class: 'msg-user-text' });
   const shown = pictures.createShown({ one: [280, 210], few: [160, 96], crowd: [110, 64] });
   const files = createSentFiles();
-  const { by } = block.items.values().next().value; // only when it was not you
+  const [first] = block.items.values();
+  const { by } = first; // only when it was not you
   const el = h('div', { class: 'msg-user' }, h('span', { class: by ? 'msg-by' : 'sr' }, by ? `${by} asked` : 'You:'), shown.el, files.el, text);
   const update = () => {
     const [item] = block.items.values();
@@ -26,10 +27,11 @@ function createUserMessage(block, pictures, links) {
     if (item.at) text.title = new Date(item.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
   };
   update();
+  goBack?.dress(el, first);
   return { el, update, parts: () => [...files.names(), text] };
 }
 
-function createReply(block, pictures, links) {
+function createReply(block, pictures, { links }) {
   const body = createMarkdown();
   const copy = copyButton({ class: 'code-copy msg-copy', title: 'Copy this reply' }, () => block.items.values().next().value.text);
   const el = h('div', { class: 'msg-agent' }, body.el, copy);
@@ -44,12 +46,16 @@ function createReply(block, pictures, links) {
   return { el, update, parts: () => [body.el] };
 }
 
-function createNotice(block) {
+function createNotice(block, _pictures, { goBack }) {
   const text = h('span');
   const mark = icon('error');
   const el = h('div', { class: 'msg-notice' }, mark, text);
+  const [first] = block.items.values();
+  const offer = first.copies && goBack?.offer(el);
+  if (offer) text.setAttribute('role', 'status'); // it changes when the button is used
   const update = () => {
     const [item] = block.items.values();
+    offer?.(item);
     el.dataset.tone = item.tone;
     mark.style.display = item.tone === 'error' ? '' : 'none';
     setText(text, item.text);
@@ -66,8 +72,9 @@ const isBlank = (item) => item.kind === 'assistant' && !item.text.trim();
  * pictures: see createPictures in pictures.js. links: see createFileLinks in file-links.js
  * loadOlder() puts what was said before in front with prepend(), and resolves with whether there can be more
  * onDraw(redrawn) is called when something else can be in view
+ * goBack: see goback.js. Left out: Claude cannot go back to an earlier message here
  */
-export function createTranscript(pictures, { links = null, loadOlder = async () => false, onDraw = () => {} } = {}) {
+export function createTranscript(pictures, { links = null, loadOlder = async () => false, onDraw = () => {}, goBack = null } = {}) {
   const list = h('div', { class: 'talk-list' });
   const top = createTop({ retry: () => askOlder() });
   const message = h('div', { class: 'talk-message', hidden: true });
@@ -119,7 +126,7 @@ export function createTranscript(pictures, { links = null, loadOlder = async () 
   function draw(from, to) {
     const piece = document.createDocumentFragment();
     for (const block of blocks.slice(from, to)) {
-      block.view = (VIEWS[block.kind] ?? createNotice)(block, pictures, links);
+      block.view = (VIEWS[block.kind] ?? createNotice)(block, pictures, { links, goBack });
       piece.append(block.view.el);
     }
     return piece;
@@ -271,8 +278,8 @@ export function createTranscript(pictures, { links = null, loadOlder = async () 
   sizes.observe(scroller);
   sizes.observe(inner);
 
-  // Opening a run of steps keeps its heading where it was clicked instead of following the end.
-  list.addEventListener('click', (event) => event.target.closest('.run-head, .step-more') && (stuck = false), true);
+  // Opening a run of steps keeps its heading where it was clicked instead of following the end. So does a question.
+  list.addEventListener('click', (event) => event.target.closest('.run-head, .step-more, .msg-back') && (stuck = false), true);
 
   function toLatest() {
     if (apart) redraw(Math.max(0, blocks.length - CHUNK), blocks.length);

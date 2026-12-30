@@ -152,3 +152,23 @@ export function summarizeSteps(steps) {
   const text = parts.join(', ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+/** "1 file" or "12 files" */
+export const several = (count, one, many) => (count === 1 ? `1 ${one}` : `${count.toLocaleString()} ${many}`);
+
+/** What Claude no longer knows after going back to a message. */
+export function forgotten({ messages, steps, first, shared }) {
+  const more = [messages > 1 && several(messages - 1, 'more message', 'more messages'), steps > 0 && several(steps, 'step', 'steps')].filter(Boolean);
+  const said = [`Claude forgets this message and everything after it${more.length ? `: ${more.join(' and ')}` : ''}. The message goes back into the message box.`];
+  if (first) said.push('Nothing comes before it, so Claude starts over.');
+  if (shared) said.push(first ? 'The Claude app keeps the old chat.' : 'The Claude app still shows it until you send a message here.');
+  return said.join(' ');
+}
+
+/** Why going back leaves the files alone. */
+export function noFiles({ edits, unsure, files }) {
+  if (!edits) return 'Claude has not changed any files since then.';
+  if (unsure) return 'The files could not be checked, so they stay as they are.';
+  if (!files) return 'The files stay as they are, because Claude kept no copies from then.';
+  return 'There is nothing to undo in the files Claude edited. What commands or helpers changed cannot be undone.';
+}

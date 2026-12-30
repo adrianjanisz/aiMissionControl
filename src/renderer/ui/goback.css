@@ -1,0 +1,131 @@
+/* Going back to an earlier message. */
+
+/* The button stands next to the message, in the room that is left beside it. */
+.eh-ui .msg-user.can-go-back {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(88%);
+  column-gap: 6px;
+  align-items: start;
+}
+
+.eh-ui .msg-user.can-go-back > :is(.shown, .files, .msg-user-text) {
+  grid-column: 2;
+  justify-self: end;
+  max-width: 100%;
+}
+
+.eh-ui .msg-back {
+  grid-column: 1;
+  grid-row: 1;
+  justify-self: end;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.eh-ui .msg-back:is(:focus-visible, [aria-expanded='true']),
+.eh-ui .msg-user:hover > .msg-back {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .eh-ui .msg-back {
+    opacity: 1;
+  }
+}
+
+.eh-ui .go-back {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--hull-raised);
+  font-size: 14px;
+  line-height: 1.45;
+  scroll-margin: 10px;
+}
+
+/* It would lie over the answers. */
+.eh-ui .talk:has(.go-back) .talk-jump {
+  display: none;
+}
+
+.eh-ui .go-back-title {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.eh-ui .go-back-facts > * {
+  margin-top: 8px;
+}
+
+.eh-ui .go-back .soft {
+  font-size: 13.5px;
+}
+
+.eh-ui .go-back .pick-label {
+  font-size: 14px;
+}
+
+.eh-ui .go-back .pick-about .counts {
+  margin: 0 0 0 8px;
+}
+
+.eh-ui .go-back-files {
+  margin: 0;
+  max-height: 120px;
+  padding: 6px 12px 7px 39px;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+  outline-offset: -2px;
+  list-style: none;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.eh-ui .go-back .picks:has(input:not(:checked)) .go-back-files {
+  color: var(--text-faint);
+}
+
+.eh-ui .go-back-files li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.eh-ui .go-back .problem {
+  margin-top: 10px;
+}
+
+.eh-ui .go-back .ask-row {
+  margin-top: 14px;
+}
+
+.eh-ui .go-back .btn.primary[aria-busy='true'] {
+  border-color: transparent;
+  color: var(--on-disk);
+  opacity: 0.7;
+}
+
+/* Files that were changed back, and the way to have them back. */
+.eh-ui .msg-notice.undone {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.eh-ui .msg-notice.undone > span {
+  flex: 1 1 200px;
+}
+
+.eh-ui .msg-notice.undone > .btn {
+  min-height: 28px;
+  padding: 0 11px;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.eh-ui .msg-notice.undone > .problem {
+  flex-basis: 100%;
+}

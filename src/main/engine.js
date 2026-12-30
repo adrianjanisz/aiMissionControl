@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { EFFORTS, nearestEffort } from '../renderer/efforts.js';
 import { onlyReads, placesOf, withFiles } from './attached.js';
 import { answerOf, Commands, whyNot } from './commands.js';
@@ -14,6 +15,7 @@ import { itemsFromRows, lastTime, rowsAfter, shortened, summaryOf, timeOf } from
 import { nameFromPrompt } from './naming.js';
 import { askQuietly } from './quiet.js';
 import { pictureName, splitPictures } from './pictures.js';
+import { filesToUndo, isRefused, leftOf, placesIn, undoFiles, undoneNotice, wentBack } from './rewind.js';
 import { whyWaiting } from './waiting.js';
 
 export const MODES = ['default', 'acceptEdits', 'auto', 'plan'];
@@ -32,6 +34,7 @@ const OUTPUT_LIMIT = 8_000; // characters of a tool's output kept in the transcr
 const IDLE_CLOSE = 5 * 60_000; // a quiet agent's process is closed after this, and resumed on the next message
 const END_PATIENCE = 2_000; // for background work to stop, and then for its Claude to go
 const STOP_PATIENCE = 8_000; // how long Stop waits before closing the process
+const UNDO_PATIENCE = 2 * 60_000; // for changing files back. Cutting that short would only undo some of them
 const OLDER_ITEMS = 400; // how many older messages and steps the page gets at a time
 
 /**
@@ -61,8 +64,9 @@ function createInput() {
   let wake = () => {};
   let ended = false;
   return {
-    push(content) {
-      queue.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null });
+    /** id: what the message is called in Claude's file, so it is known there which one this was. */
+    push(content, id) {
+      queue.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid: id });
       wake();
     },
     end() {
@@ -90,6 +94,7 @@ export class Engine extends EventEmitter {
   #chats;
   #pictures;
   #attached;
+  #copies;
   #options;
   #idleClose;
   #closingTime;
@@ -107,11 +112,12 @@ export class Engine extends EventEmitter {
    * chats        the chats Claude Code keeps on this PC, see chats.js
    * pictures     where the pictures in the chats are kept, see pictures.js
    * attached     the other files that go along with a message, see attached.js
+   * copies       where files are kept before they are changed back, see copies.js
    * options      passed on to every query (env, executable)
    *
    * Emits 'event' with the events in docs/CONTRACT.md, 'signed-out', and 'limit' with what a chat hears about the plan's limits.
    */
-  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, pictures = null, attached = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
+  constructor({ query, saves, makeFolder, renameFolder = (folder) => folder, trustFolder = async () => true, disk = null, chats = null, pictures = null, attached = null, copies = null, options = {}, idleClose = IDLE_CLOSE, closingTime = 1_500 }) {
     super();
     this.#query = query;
     this.#saves = saves;
@@ -122,6 +128,7 @@ export class Engine extends EventEmitter {
     this.#chats = chats;
     this.#pictures = pictures;
     this.#attached = attached;
+    this.#copies = copies;
     this.#options = options;
     this.#idleClose = idleClose;
     this.#closingTime = closingTime;
@@ -251,18 +258,21 @@ export class Engine extends EventEmitter {
       });
       await agent.claiming;
     }
+    if (agent.rewound && !agent.live) await this.#checkRewound(agent);
     if (agent.closing) await agent.closing; // two of them would write to the same chat
     this.#get(id); // it may have gone in the meantime
     if (agent.leaving) throw new Error('This chat is being deleted.');
+    this.#checkFilesDone(agent);
     if (agent.unnamed) this.#nameAfter(agent, message);
-    this.#put(agent, { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), ...(given.length && { files: given }), at: Date.now() });
+    const item = { id: randomUUID(), kind: 'user', text: message, ...(shown.length && { pictures: shown }), ...(given.length && { files: given }), at: Date.now() };
+    this.#put(agent, item);
     if (given.length) agent.given = [...new Set([...agent.given, ...placesOf(given)])];
     this.#sentDraft(agent, message, pictures, files);
     clearTimeout(agent.idleTimer);
     agent.live ??= this.#start(agent);
     // Claude reads a picture best when it comes before the words about it.
     const words = withFiles(message, given);
-    agent.live.input.push(blocks.length ? [...blocks, ...(words ? [{ type: 'text', text: words }] : [])] : words);
+    agent.live.input.push(blocks.length ? [...blocks, ...(words ? [{ type: 'text', text: words }] : [])] : words, item.id);
     if (agent.state !== 'working') this.#set(agent, { state: 'working', activity: 'Thinking' });
   }
 
@@ -273,8 +283,10 @@ export class Engine extends EventEmitter {
    */
   prepare(id) {
     const agent = this.#get(id);
+    if (agent.rewinding) return;
     if (agent.live) return this.#rest(agent, agent.live); // it waits a while longer
-    const busy = agent.closing || agent.claiming || agent.leaving || agent.elsewhere || agent.state === 'working';
+    // After going back to an earlier message its chat has to be looked at first, see #checkRewound.
+    const busy = agent.rewound || agent.closing || agent.claiming || agent.leaving || agent.elsewhere || agent.state === 'working';
     if (busy || agent.trusted === null || (agent.unnamed && agent.made) || !existsSync(agent.cwd)) return;
     agent.live = this.#start(agent);
     this.#rest(agent, agent.live);
@@ -287,9 +299,13 @@ export class Engine extends EventEmitter {
       agent.trusted = await this.#trustFolder(agent.cwd);
       this.#saves.saveAgents(this.#saved);
     }
-    // Two programs writing at once would lose messages, so this asks again right before.
+    await this.#lookElsewhere(agent, 'Send it when that is done.');
+  }
+
+  /** Two programs writing at once would lose messages, so this asks again right before. */
+  async #lookElsewhere(agent, advice) {
     this.syncOpen(await this.#chats.open());
-    if (agent.elsewhere) throw new Error('Claude is still working on this chat in the Claude app. Send it when that is done.');
+    if (agent.elsewhere) throw new Error(`Claude is still working on this chat in the Claude app. ${advice}`);
     agent.changedAt = await this.#chats.changedAt(agent.sessionId, agent.cwd);
     await this.#catchUp(agent);
   }
@@ -370,6 +386,141 @@ export class Engine extends EventEmitter {
     this.#saves.saveAgents(this.#saved);
   }
 
+  // ---- Going back to an earlier message ----
+
+  /** The ids of your messages Claude can go back to. None while it is at work. */
+  async places(id) {
+    const agent = this.#get(id);
+    if (isAtWork(agent) || agent.elsewhere) return [];
+    return (await this.#places(agent)).map((place) => place.id);
+  }
+
+  async #places(agent) {
+    if (!agent.sessionId || !this.#chats) return [];
+    if (agent.imported && !agent.loaded) await this.#catchUp(agent);
+    const rows = await this.#chats.read(agent.sessionId, agent.cwd);
+    return placesIn(leftOf(rows, agent.rewound).rows, this.#items(agent));
+  }
+
+  async #place(agent, itemId) {
+    const place = (await this.#places(agent)).find((entry) => entry.id === itemId);
+    if (!place) throw new Error('Claude cannot go back to this message any more.');
+    return place;
+  }
+
+  /** What going back to this message would forget, and which files it could undo. Nothing changes yet. */
+  async lookBack(id, itemId) {
+    const agent = this.#get(id);
+    this.#checkQuiet(agent);
+    const place = await this.#place(agent, itemId);
+    const files = place.edits ? await this.#withFiles(agent, (chat) => filesToUndo(chat, place.keepers)).catch(() => 'unknown') : null;
+    const items = this.#items(agent);
+    const gone = items.slice(items.findIndex((item) => item.id === place.id));
+    const count = (kind) => gone.filter((item) => item.kind === kind).length;
+    return {
+      messages: count('user'), steps: count('tool'), edits: place.edits, first: place.before === '', shared: agent.shared,
+      files: files?.row ? { names: files.paths.map((file) => nearby(file, agent.cwd)), added: files.added, removed: files.removed, missed: files.missed } : null,
+      unsure: files === 'unknown',
+    };
+  }
+
+  /**
+   * Claude forgets this message and everything after it. files: what it changed since then is undone too. Resolves with
+   * what was in the message, for the message box. When something goes wrong nothing has changed.
+   */
+  async goBack(id, itemId, { files = false } = {}) {
+    const agent = this.#get(id);
+    this.#checkQuiet(agent);
+    return this.#rewind(agent, async () => {
+      const last = this.#items(agent).at(-1);
+      if (agent.shared) await this.#lookElsewhere(agent, 'Go back when that is done.');
+      if (this.#items(agent).at(-1) !== last) throw new Error('Something new was said in this chat in the Claude app. Look at it first, then try again.');
+      const place = await this.#place(agent, itemId);
+      const undone = files && place.edits ? await this.#withFiles(agent, (chat) => undoFiles(chat, place.keepers, this.#copies, agent.id), UNDO_PATIENCE) : null;
+      return this.#cutAt(agent, place, undone);
+    });
+  }
+
+  /** Swaps what is in the files that were changed back for what was in them before that. The same again swaps it back. */
+  async putBack(id, itemId) {
+    const agent = this.#get(id);
+    this.#checkQuiet(agent);
+    await this.#rewind(agent, async () => {
+      const item = this.#items(agent).find((other) => other.id === itemId);
+      if (!item?.copies || !this.#copies.has(agent.id, item.copies)) throw new Error('The copies of these files are not there any more.');
+      const copies = await this.#copies.put(agent.id, item.copies);
+      this.#put(agent, { ...item, copies, back: !item.back, text: item.other, other: item.text });
+    });
+  }
+
+  /** Nothing else can happen in the chat until `work` is done. */
+  async #rewind(agent, work) {
+    clearTimeout(agent.idleTimer);
+    agent.rewinding = work();
+    try {
+      return await agent.rewinding;
+    } finally {
+      agent.rewinding = null;
+      if (agent.live) this.#rest(agent, agent.live);
+    }
+  }
+
+  #checkQuiet(agent) {
+    if (agent.leaving) throw new Error('This chat is being deleted.');
+    if (agent.state === 'working' || agent.claiming) throw new Error('It is still working. Wait until it is done, or stop it first.');
+    if (agent.elsewhere) throw new Error('Claude is working on this chat in the Claude app. Wait until that is done.');
+    this.#checkNothingRuns(agent);
+    if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
+  }
+
+  /** Claude's copies of the files can only be had through a chat. Without an open one that is one that leaves no trace. */
+  #withFiles(agent, what, patience) {
+    if (agent.live) return what(agent.live.query);
+    const options = { ...this.#options, cwd: agent.cwd, settingSources: [], resume: agent.sessionId, enableFileCheckpointing: true, persistSession: false };
+    return askQuietly(this.#query, options, what, patience);
+  }
+
+  /** The chat now ends right before this place. Claude's own file keeps the rest. */
+  #cutAt(agent, place, undone) {
+    const items = this.#items(agent);
+    const gone = items.splice(items.findIndex((item) => item.id === place.id));
+    items.push(...gone.filter((item) => item.copies)); // those files can still be put back
+    const yours = gone.filter((item) => place.ids.includes(item.id));
+    this.#close(agent);
+    agent.syncedAt = Date.now();
+    let apart = agent.shared ? ' The Claude app still shows it until you send a message here.' : '';
+    if (place.before) {
+      agent.rewound = { row: place.row, before: place.before, at: agent.syncedAt };
+    } else {
+      // Claude cannot go on from nothing, so the next message starts a new chat.
+      Object.assign(agent, { sessionId: '', rewound: null });
+      apart = this.#leaveBehind(agent);
+    }
+    this.#note(agent, 'info', wentBack({ undone, edits: place.edits }) + apart);
+    if (undone?.changed.length) this.#put(agent, { id: randomUUID(), kind: 'notice', tone: 'info', ...undoneNotice(undone, yours[0].text), at: Date.now() });
+    Object.assign(agent, { state: 'idle', activity: '', memory: null });
+    this.#keepItems(agent);
+    this.#changed(agent);
+    this.emit('event', { type: 'history', id: agent.id });
+    const files = yours.flatMap((item) => item.files ?? []);
+    for (const file of files) agent.added.set(file.id, file); // so they can be sent again
+    return { text: yours.map((item) => item.text).filter(Boolean).join('\n\n'), pictures: yours.flatMap((item) => item.pictures ?? []), files };
+  }
+
+  /**
+   * Claude Code only leaves the old way when the next message is written. If that has happened, going back again would
+   * lose what was said since.
+   */
+  async #checkRewound(agent) {
+    const rows = await this.#chats.read(agent.sessionId, agent.cwd);
+    if (rows.length && !rows.some((row) => row.uuid === agent.rewound?.row)) this.#landed(agent);
+  }
+
+  #landed(agent) {
+    agent.rewound = null;
+    this.#saves.saveAgents(this.#saved);
+  }
+
   // ---- Pictures ----
 
   /** Keeps a picture for the next message of this chat. */
@@ -424,9 +575,9 @@ export class Engine extends EventEmitter {
     return file;
   }
 
-  /** The pictures and copies of files that are kept for a chat. */
+  /** Everything that is kept for a chat: its pictures and copies of files. */
   async #forgetFiles(id) {
-    for (const kept of [this.#pictures, this.#attached]) {
+    for (const kept of [this.#pictures, this.#attached, this.#copies]) {
       const folder = await kept?.release(id);
       if (folder) await this.#disk.trash(folder);
     }
@@ -435,8 +586,9 @@ export class Engine extends EventEmitter {
   /** What was kept for chats that are gone goes too. Of the pictures in an imported chat that is off the map Claude Code has its own copy. */
   async #tidyFiles() {
     if (!this.#agents.size) return;
-    const owners = new Set([this.#pictures, this.#attached].flatMap((kept) => kept?.owners() ?? []));
+    const owners = new Set([this.#pictures, this.#attached, this.#copies].flatMap((kept) => kept?.owners() ?? []));
     for (const id of owners) if (!this.#agents.has(id)) await this.#forgetFiles(id);
+    for (const id of this.#copies?.owners() ?? []) await this.#copies.trim(id);
     for (const id of this.#pictures?.owners() ?? []) {
       const agent = this.#agents.get(id);
       if (agent?.imported && isAway(agent)) await this.#pictures.trim(id, agent.draft.pictures.map((picture) => picture.id));
@@ -520,10 +672,16 @@ export class Engine extends EventEmitter {
     this.emit('event', { type: 'hidden' });
   }
 
-  #checkNothingRuns({ helpers: { running } }) {
+  #checkNothingRuns(agent) {
+    this.#checkFilesDone(agent);
+    const { running } = agent.helpers;
     if (!running.length) return;
     const advice = running.length > 1 ? 'Stop them first, or wait until they are done.' : 'Stop it first, or wait until it is done.';
     throw new Error(`${listed(running, 'is', 'are')} still running. ${advice}`);
+  }
+
+  #checkFilesDone({ rewinding }) {
+    if (rewinding) throw new Error('Its files are being changed back. Try again in a moment.');
   }
 
   hidden = () =>
@@ -554,6 +712,7 @@ export class Engine extends EventEmitter {
   }
 
   async #leave(agent, withFolder) {
+    this.#checkFilesDone(agent);
     const { made, shared } = await this.removal(agent.id);
     const open = agent.shared || agent.leftInClaude ? await this.#chats.open() : new Map();
     if (agent.shared) this.syncOpen(open);
@@ -611,10 +770,11 @@ export class Engine extends EventEmitter {
     const agents = [...this.#agents.values()];
     const closing = agents.map((agent) => {
       agent.cut = agent.helpers.running; // said when the app opens again
-      return this.#close(agent);
+      const end = () => this.#close(agent);
+      return agent.rewinding ? agent.rewinding.then(end, end) : end(); // files are never left half changed
     });
     this.#saves.flush();
-    return Promise.all(closing);
+    return Promise.all(closing).then(() => this.#saves.flush());
   }
 
   // ---- Chats from other Claude windows ----
@@ -629,11 +789,11 @@ export class Engine extends EventEmitter {
       // After /clear the chat here is a newer one, so what the Claude app does with the old one is no longer about it.
       if (!agent || (agent.leftInClaude && !chat.before.includes(agent.sessionId))) continue;
       owners.set(chat.id, agent);
-      if (agent.state !== 'working' && !agent.claiming) this.#moveOn(agent, chat);
+      if (agent.state !== 'working' && !agent.claiming && !agent.rewinding) this.#moveOn(agent, chat);
     }
 
     for (const agent of [...this.#agents.values()]) {
-      if (!agent.imported || agent.live || agent.leaving || agent.claiming || agent.sessions.some((id) => saved.has(id))) continue;
+      if (!agent.imported || agent.live || agent.leaving || agent.claiming || agent.rewinding || agent.sessions.some((id) => saved.has(id))) continue;
       this.#agents.delete(agent.id);
       this.#saves.saveAgents(this.#saved);
       this.emit('event', agent.hidden ? { type: 'hidden' } : { type: 'removed', id: agent.id });
@@ -655,6 +815,7 @@ export class Engine extends EventEmitter {
     if (agent.state === 'working') throw new Error('It is still working here. Wait until it is done, or stop it first.');
     this.#checkNothingRuns(agent);
     if (!agent.sessionId) throw new Error('Send a message first. Then there is a chat to open.');
+    if (agent.rewound) throw new Error('You went back to an earlier message. Send a message first, because until then the Claude app still has all of the old chat.');
     if (!existsSync(agent.cwd)) throw new Error(`Its folder is gone: ${agent.cwd}`);
     if (agent.live) {
       this.#close(agent);
@@ -701,7 +862,7 @@ export class Engine extends EventEmitter {
   #moveOn(agent, chat) {
     const cut = agent.helpers.running;
     this.#close(agent);
-    Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0, memory: null });
+    Object.assign(agent, { sessionId: chat.id, sessions: [...agent.sessions, chat.id], readAt: 0, memory: null, rewound: null });
     if (agent.imported) Object.assign(agent, { items: [], loaded: false, past: null });
     this.#sayCut(agent, cut);
     this.#changed(agent, chat.updatedAt);
@@ -776,7 +937,9 @@ export class Engine extends EventEmitter {
     if (!whole) rows = await this.#withGap(agent, rows);
     if (agent.state === 'working') return;
     agent.readAt = from;
-    const news = whole ? rows : rowsAfter(rows, agent.syncedAt, agent.summary);
+    const left = leftOf(rows, agent.rewound);
+    if (agent.rewound && (left.went || left.landed)) this.#landed(agent);
+    const news = whole ? left.rows : left.went ? left.rest : rowsAfter(left.rows, agent.syncedAt, agent.summary);
     agent.summary = summary;
     if (!news.length && !whole) return;
     const options = { cwd: agent.cwd, whole, running: agent.elsewhere !== '', keep: this.#keep(agent) };
@@ -796,6 +959,7 @@ export class Engine extends EventEmitter {
       }
     }
     agent.syncedAt = Math.max(agent.syncedAt, lastTime(news));
+    if (left.went) this.#note(agent, 'info', 'You went back to an earlier message here, but then this chat went on in the Claude app from where it was. So Claude knows all of it again.');
     this.#saves.saveAgents(this.#saved);
   }
 
@@ -873,6 +1037,8 @@ export class Engine extends EventEmitter {
       idleTimer: null,
       leaving: null, // set while it is being deleted
       claiming: null, // set while it is made ready to go on here
+      rewinding: null, // set while it goes back to an earlier message, or its files are put back
+      rewound: null, // it went back, but Claude's file does not show that yet: { row, before, at }, see leftOf in rewind.js
       reading: null, // set while its chat is being read
       loaded: false, // an imported chat has been read, as far back as Claude still knows it word for word
       past: null, // what comes before that, see pastOf
@@ -928,6 +1094,7 @@ export class Engine extends EventEmitter {
       draft: { text: saved.draft?.text ?? '', pictures: saved.draft?.pictures ?? [], files: saved.draft?.files ?? [] },
       given: saved.given ?? [],
       memory: saved.memory ?? null,
+      rewound: saved.rewound ?? null,
     });
     this.#agents.set(agent.id, agent);
     if (saved.state === 'done') Object.assign(agent, { state: 'done', activity: 'Finished' });
@@ -972,6 +1139,7 @@ export class Engine extends EventEmitter {
       state: agent.state,
       ...((agent.draft.text || agent.draft.pictures.length || agent.draft.files.length) && { draft: agent.draft }),
       ...(agent.given.length && { given: agent.given }),
+      ...(agent.rewound && { rewound: agent.rewound }),
       running: agent.cut ?? agent.helpers.running,
       ...(agent.memory && { memory: agent.memory }),
     }));
@@ -1028,6 +1196,7 @@ export class Engine extends EventEmitter {
       // Nothing can still be running in a transcript that was read from disk.
       if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'error' };
       if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
+      if (item.copies && !this.#copies?.has(agent.id, item.copies)) return { ...item, copies: undefined };
       return item;
     });
     return agent.items;
@@ -1068,6 +1237,7 @@ export class Engine extends EventEmitter {
         settingSources: sourcesOf(agent.trusted),
         includePartialMessages: true,
         forwardSubagentText: true, // what helpers say, next to what they do
+        enableFileCheckpointing: true, // Claude copies files before it changes them, so that can be undone
         perTaskStopAffordance: true, // Stop ends the turn. What runs in the background is stopped one by one
         canUseTool: (tool, toolInput, context) => this.#ask(agent, live, tool, toolInput, context),
         stderr: (text) => {
@@ -1076,7 +1246,7 @@ export class Engine extends EventEmitter {
         // Said out loud even for the default, so a resumed chat does not fall back to a model it used earlier.
         model: agent.model || 'default',
         ...(this.#levels(agent).length > 0 && { effort: agent.effort }),
-        ...(agent.sessionId && { resume: agent.sessionId }),
+        ...(agent.sessionId && { resume: agent.sessionId, ...(agent.rewound && { resumeSessionAt: agent.rewound.before }) }),
       },
     });
     live.over = this.#listen(agent, live);
@@ -1343,11 +1513,17 @@ export class Engine extends EventEmitter {
    * until it is opened in the Claude app again. Its old part still belongs to it.
    */
   #startOver(agent) {
-    const apart = agent.shared ? ' The Claude app keeps the old chat, and what you write there no longer shows up here.' : '';
-    if (agent.shared) Object.assign(agent, { shared: false, imported: false, listed: false, title: '', oldTitle: '', leftInClaude: true });
     agent.memory = null;
-    this.#note(agent, 'info', `Claude starts over from here. It no longer knows what was said above.${apart}`);
+    agent.rewound = null;
+    this.#note(agent, 'info', `Claude starts over from here. It no longer knows what was said above.${this.#leaveBehind(agent)}`);
     this.#saves.saveAgents(this.#saved);
+  }
+
+  /** Parts from the chat the Claude app has. Returns what to say about that. */
+  #leaveBehind(agent) {
+    if (!agent.shared) return '';
+    Object.assign(agent, { shared: false, imported: false, listed: false, title: '', oldTitle: '', leftInClaude: true });
+    return ' The Claude app keeps the old chat, and what you write there no longer shows up here.';
   }
 
   #busy(agent, live, activity) {
@@ -1361,6 +1537,7 @@ export class Engine extends EventEmitter {
     if (event.type === 'message_start') {
       live.messageId = event.message.id;
       this.#readOn(agent, event.message.usage);
+      if (agent.rewound) this.#landed(agent); // your message is in the file by now
       this.#busy(agent, live, 'Thinking');
     } else if (event.type === 'content_block_start' && event.content_block.type === 'text') {
       this.#settleText(agent, live);
@@ -1454,7 +1631,10 @@ export class Engine extends EventEmitter {
       this.#stopped(agent);
     } else if (message.is_error || message.subtype !== 'success') {
       const text = message.errors?.filter(Boolean).join('\n');
-      if (text) this.#note(agent, 'error', text);
+      if (agent.rewound && isRefused(text)) {
+        this.#landed(agent);
+        this.#note(agent, 'error', 'Claude could not go back to that message, so it still knows all that was said. Send your message again to go on from there.');
+      } else if (text) this.#note(agent, 'error', text);
       this.#endTools(agent);
       this.#set(agent, { state: 'error', activity: 'Stopped with an error' });
     } else if (message.queued_turn_count > 0) {
@@ -1486,7 +1666,10 @@ const isAway = (agent) => agent.archived || agent.hidden;
 const within = (promise, ms) => Promise.race([promise, new Promise((done) => setTimeout(done, ms).unref?.())]);
 
 /** A turn is running, or something in the background still is. */
-const isAtWork = (agent) => agent.state === 'working' || agent.helpers.running.length > 0;
+const isAtWork = (agent) => agent.state === 'working' || agent.helpers.running.length > 0 || agent.rewinding !== null;
+
+/** A file's path, without the agent's folder when it is in there. */
+const nearby = (file, folder) => (isInside(file, folder) ? path.win32.relative(folder, file) : file);
 
 /** helper: the name of the one that asks, or '' */
 function permissionView(id, tool, input, context, cwd, helper) {

@@ -9,13 +9,13 @@ export function fakeClaude() {
     let ended = false;
     let failure = null;
     const run = {
-      options, received: [], models: [], efforts: [], stopped: [], printed: {}, interrupted: 0, closed: false,
+      options, received: [], ids: [], undone: [], models: [], efforts: [], stopped: [], printed: {}, interrupted: 0, closed: false,
       say(message) { out.push({ session_id: 'session-1', ...message }); wake(); },
       die(error) { failure = error; ended = true; wake(); },
       ask: (tool, input, context = {}) => options.canUseTool(tool, input, { requestId: `r${Math.random()}`, ...context }),
     };
     runs.push(run);
-    (async () => { for await (const message of prompt) run.received.push(message.message.content); })();
+    (async () => { for await (const message of prompt) { run.received.push(message.message.content); run.ids.push(message.uuid); } })();
     const generator = (async function* () {
       for (;;) {
         if (out.length) yield out.shift();
@@ -30,12 +30,15 @@ export function fakeClaude() {
       setModel: async (model) => void run.models.push(model),
       applyFlagSettings: async ({ effortLevel }) => void run.efforts.push(effortLevel),
       supportedCommands: async () => { if (run.closed) throw new Error('closed'); return run.commands ?? []; },
+      // The test sets run.rewind, or claude.rewind for a chat that is only opened to ask.
+      rewindFiles: async (id, { dryRun = false } = {}) => { if (!dryRun) run.undone.push(id); return (run.rewind ?? claude.rewind)(id, dryRun); },
       stopTask: async (id) => { if (run.stuck) throw new Error(run.stuck); run.stopped.push(id); },
       getTaskOutput: async (id) => ({ output: run.printed[id] ?? '', truncated: false }),
       close: () => { run.closed = true; ended = true; wake(); },
     });
   }
-  return { query, runs };
+  const claude = { query, runs, rewind: () => ({ canRewind: false }) };
+  return claude;
 }
 
 export const start = (id) => ({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id } } });
