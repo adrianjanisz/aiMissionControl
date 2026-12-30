@@ -13,6 +13,7 @@ import { itemsFromRows, lastTime, rowsAfter, shortened, summaryOf, timeOf } from
 import { nameFromPrompt } from './naming.js';
 import { askQuietly } from './quiet.js';
 import { pictureName, splitPictures } from './pictures.js';
+import { whyWaiting } from './waiting.js';
 
 export const MODES = ['default', 'acceptEdits', 'auto', 'plan'];
 
@@ -1212,6 +1213,10 @@ export class Engine extends EventEmitter {
       if (refused) this.#note(agent, 'info', `${NO_AUTO} It asks you first.`);
     }
     if (message.subtype === 'status' && message.status === 'compacting') this.#set(agent, { activity: 'Tidying its memory' });
+    if (message.subtype === 'api_retry' && agent.state === 'working' && !live.stopping) {
+      const why = whyWaiting(message);
+      if (why) this.#set(agent, { activity: why });
+    }
     if (message.subtype === 'commands_changed') this.#commands.learn(agent.cwd, agent.trusted === true, message.commands);
     if (message.subtype === 'local_command_output') this.#answer(agent, message.content);
     if (message.subtype === 'compact_boundary') {

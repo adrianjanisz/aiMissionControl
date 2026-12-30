@@ -18,6 +18,7 @@ src/main/       Node side: window, agent engine, saving to disk
   helpers.js    What works beside a conversation: subagents and background commands
   changes.js    What an edit did to a file, line by line
   older.js      What was said before Claude Code shortened a chat, from its file
+  waiting.js    What to say while Claude's servers do not answer
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css

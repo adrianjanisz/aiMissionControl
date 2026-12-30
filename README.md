@@ -25,6 +25,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - Steps that edit a file say how many lines came and went. Open them to see which.
 - **Ctrl+F** searches the open chat: what you wrote, what Claude wrote, and the steps it took with their output. Enter goes to the next place, Shift+Enter to the one before.
 - Closing the window while agents are working keeps them running in the tray. That includes helpers and commands Claude left running in the background: the chat stays open until they are done, and then Claude tells you how it went.
+- While an agent works you see for how long, and how long it has been at the same thing. When there is no connection or Claude is busy, it says so and keeps trying for a few minutes.
 - **Stop** ends what Claude is doing right now. What runs in the background goes on.
 - Helpers and background commands are listed above the message box. Click one to see what it has done so far, or stop just that one.
 - While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.
