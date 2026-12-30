@@ -47,7 +47,7 @@ const away = { open: null, watched: false };
 
 test('finished, stuck and stopped each have their sound, and only when it changes', () => {
   const ear = createEar();
-  const hear = (status) => ear.hear({ id: 'a', status, elsewhere: null }, away);
+  const hear = (status) => ear.hear({ id: 'a', status, elsewhere: null, helpers: [] }, away);
   assert.equal(hear('done'), null); // how things were when the app started
   assert.equal(hear('working'), null);
   assert.equal(hear('done'), 'done');
@@ -58,9 +58,18 @@ test('finished, stuck and stopped each have their sound, and only when it change
   assert.equal(hear('idle'), null);
 });
 
+test('Claude is not finished while its helpers still work', () => {
+  const ear = createEar();
+  const hear = (status, ...kinds) => ear.hear({ id: 'a', status, elsewhere: null, helpers: kinds.map((kind) => ({ kind, status: 'working' })) }, away);
+  hear('working');
+  assert.equal(hear('done', 'helper'), null);
+  assert.equal(hear('working'), null);
+  assert.equal(hear('done', 'command'), 'done'); // a command can be a server that never ends
+});
+
 test('chats at work in the Claude app make no sound here', () => {
   const ear = createEar();
-  const hear = (status, elsewhere) => ear.hear({ id: 'a', status, elsewhere }, away);
+  const hear = (status, elsewhere) => ear.hear({ id: 'a', status, elsewhere, helpers: [] }, away);
   hear('working', 'busy');
   assert.equal(hear('needs', 'busy'), null);
   assert.equal(hear('done', null), null); // it finished there
@@ -70,7 +79,7 @@ test('chats at work in the Claude app make no sound here', () => {
 
 test('no sound for a chat that finishes before the eyes of the user, but one when it needs them', () => {
   const ear = createEar();
-  const hear = (status, looking) => ear.hear({ id: 'a', status, elsewhere: null }, looking);
+  const hear = (status, looking) => ear.hear({ id: 'a', status, elsewhere: null, helpers: [] }, looking);
   hear('working', away);
   assert.equal(hear('done', { open: 'a', watched: true }), null);
   hear('working', away);
@@ -83,9 +92,9 @@ test('no sound for a chat that finishes before the eyes of the user, but one whe
 
 test('a deleted chat is forgotten', () => {
   const ear = createEar();
-  ear.hear({ id: 'a', status: 'working', elsewhere: null }, away);
+  ear.hear({ id: 'a', status: 'working', elsewhere: null, helpers: [] }, away);
   ear.forget('a');
-  assert.equal(ear.hear({ id: 'a', status: 'done', elsewhere: null }, away), null);
+  assert.equal(ear.hear({ id: 'a', status: 'done', elsewhere: null, helpers: [] }, away), null);
 });
 
 test('several at once are one sound, unless a more important one follows', () => {
