@@ -21,6 +21,7 @@ const space = createSpace({
 });
 
 ui.onInset((px) => space.setInset(px));
+ui.onCorner((width, height) => space.setCorner(width, height));
 ui.onRest((resting) => space.setResting(resting));
 
 // Many events can land in one frame; the scene only needs the latest state once.

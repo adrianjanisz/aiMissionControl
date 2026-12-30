@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Labels } from '../src/renderer/space/labels.js';
 
 const FULL = 0, SLIM = 1, CUT = 2;
-const VIEW = { width: 1200, height: 800, inset: 0, coreX: 0, coreY: 0, coreOn: false, coreAlways: false };
+const VIEW = { width: 1200, height: 800, inset: 0, corner: { width: 0, height: 0 }, coreX: 0, coreY: 0, coreOn: false, coreAlways: false };
 const element = () => ({ style: {}, classList: { toggle() {}, contains: () => false } });
 
 /** A label as measure() leaves it. The usual one has a name on two lines, a folder and an activity. */
@@ -63,9 +63,14 @@ test('a label says less at once, and more only when that will last', () => {
   assert.equal(one.size, FULL);
 });
 
-test('the names keep clear of the open chat', () => {
+test('the names keep clear of the open chat and of the sound control', () => {
   const one = label('one', { x: 700 });
   const labels = Object.assign(Object.create(Labels.prototype), { items: new Set([one]), order: [], names: [], since: 0, core: element(), coreX: 0, coreY: 0 });
   for (let n = 0; n < 20; n++) labels.update(0.12, { ...VIEW, inset: 460 });
   assert.ok(one.boxX + one.boxW <= 1200 - 460, `ends at ${one.boxX + one.boxW}`);
+  Object.assign(one, { x: 200, y: 670, fresh: true });
+  labels.update(0.12, VIEW);
+  assert.equal(one.boxY, 700); // under its planet
+  for (let n = 0; n < 20; n++) labels.update(0.12, { ...VIEW, corner: { width: 287, height: 52 } });
+  assert.ok(one.boxY + one.boxH <= 800 - 52 || one.boxX >= 287, `at ${one.boxX}, ${one.boxY}`);
 });

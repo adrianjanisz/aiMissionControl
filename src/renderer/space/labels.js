@@ -206,8 +206,10 @@ export class Labels {
   }
 
   /** coreX and coreY are where the hole's label belongs. coreAlways: keep it up when there is nothing else to click. */
-  update(dt, { width, height, inset, coreX, coreY, coreOn, coreAlways }) {
+  update(dt, { width, height, inset, corner, coreX, coreY, coreOn, coreAlways }) {
     right = width - inset - EDGE;
+    taken.right = corner.width;
+    taken.top = height - corner.height;
     this.measure();
     this.since += dt;
     const decide = this.since > SETTLE;
@@ -315,7 +317,8 @@ export class Labels {
         const now = label.fits ? Math.min(label.size, last) : last + 1;
         if (now <= last) ({ cost, place, size } = this.choose(label, n, now, last, 0, height));
         // Saying less happens at once. Saying more waits until there is room to stay that way, or words would come and go.
-        const more = now > FULL ? this.choose(label, n, FULL, now - 1, SPARE, height) : NOWHERE;
+        // The view follows the open chat, so there nothing drifts away.
+        const more = now > FULL ? this.choose(label, n, FULL, now - 1, label.subject ? 0 : SPARE, height) : NOWHERE;
         label.roomy = more.cost < cost ? label.roomy + 1 : 0;
         if (label.roomy > PATIENCE) ({ cost, place, size } = more);
       }
@@ -342,6 +345,7 @@ export class Labels {
         setBox(label, k, size);
         if (slid && (k === 2 || k === 3)) cost += 10; // it now lies over its own world
         if (box.x < EDGE - 2 || box.x + box.w > right + 2 || box.y < 44 + spare || box.y + box.h > height - 6 - spare) cost += 24;
+        if (box.x < taken.right + spare && box.y + box.h > taken.top - spare) cost += 24;
         for (let m = 0; m < n && cost < best.cost; m++) if (order[m].fits && hits(order[m])) cost += 1000;
         for (let m = 0; m < order.length && cost < best.cost; m++) if (m !== n) cost += covers(order[m]);
         if (cost < best.cost) { best.cost = cost; best.place = k; best.size = size; }
@@ -474,6 +478,7 @@ function linesOf(text) {
 const box = { x: 0, y: 0, w: 0, h: 0 };
 const EDGE = 10;
 let right = 0; // of what the panel leaves free, less the margin
+const taken = { right: 0, top: 0 }; // the corner at the bottom left, where the sound control is
 let slid = false; // did setBox have to push the box inwards?
 let spare = 0; // pixels to keep free around the box being tried, besides the usual gap
 const NOWHERE = { cost: Infinity, place: -1, size: TINY };

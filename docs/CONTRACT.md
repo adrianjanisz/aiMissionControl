@@ -424,6 +424,7 @@ createSpace({ container, onSelect(id | null, helperId?), onCore() }) => { // wit
   sync(agents: Agent[]),        // full list, cheap to call often
   focus(id | null),             // fly to an agent, or back to the whole map
   setInset(px),                 // width covered by the chat panel on the right; keep the subject centred in what is left
+  setCorner(width, height),     // what the sound control covers at the bottom left; names keep clear of it
   setResting(on),               // about 24 pictures a second instead of the display's own rate, with everything where it would have been
   dispose(),
 }
@@ -432,6 +433,7 @@ createSpace({ container, onSelect(id | null, helperId?), onCore() }) => { // wit
 createUI({ root, store, bridge }) => {
   openCreate(), closeCreate(),
   onInset(fn),                  // fn(px) whenever the panel opens, closes or resizes
+  onCorner(fn),                 // fn(width, height) of what the sound control covers, from the bottom left of the window
   onRest(fn),                   // fn(resting): the switch is on (`rest.js`) and another app has the focus
 }
 ```

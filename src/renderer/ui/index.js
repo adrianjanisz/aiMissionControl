@@ -234,6 +234,9 @@ export function createUI({ root, store, bridge }) {
       fn(inset);
       return () => insetListeners.delete(fn);
     },
+    onCorner(fn) {
+      new ResizeObserver(() => fn(music.el.offsetLeft + music.el.offsetWidth, window.innerHeight - music.el.offsetTop)).observe(music.el);
+    },
     onRest: rest.onChange,
   };
 }

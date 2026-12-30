@@ -275,6 +275,10 @@ export function createSpace({ container, onSelect, onCore }) {
     refit();
   }
 
+  function setCorner(wide, high) {
+    labelView.corner = { width: wide, height: high };
+  }
+
   /* ---------- Pointer ---------- */
 
   const press = { id: null, x: 0, y: 0, lastX: 0, lastY: 0, dragged: false, onLabel: false };
@@ -353,7 +357,7 @@ export function createSpace({ container, onSelect, onCore }) {
 
   const core = { x: 0, y: 0, reach: 0, depth: 0 };
   const at = new Vector3();
-  const labelView = { width: 0, height: 0, inset: 0, coreX: 0, coreY: 0, coreOn: false, coreAlways: false };
+  const labelView = { width: 0, height: 0, inset: 0, corner: { width: 0, height: 0 }, coreX: 0, coreY: 0, coreOn: false, coreAlways: false };
 
   function project(point, out) {
     out.copy(point).applyMatrix4(rig.camera.matrixWorldInverse);
@@ -591,6 +595,7 @@ export function createSpace({ container, onSelect, onCore }) {
     sync,
     focus,
     setInset,
+    setCorner,
     setResting,
     dispose() {
       if (disposed) return;
