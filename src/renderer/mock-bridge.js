@@ -138,8 +138,18 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
   function patch(id, changes) {
     const agent = agents.get(id);
     if (!agent) return;
+    const { status, activity } = agent;
     Object.assign(agent, changes, { updatedAt: Date.now() });
+    keepTimes(agent, { status, activity });
     emit({ type: 'agent', agent });
+  }
+
+  function keepTimes(agent, before) {
+    const busy = agent.status === 'working' && !agent.elsewhere;
+    if (!busy) agent.busySince = agent.activitySince = 0;
+    if (busy && before.status !== 'working') agent.busySince = Date.now();
+    if (busy && (before.status !== 'working' || before.activity !== agent.activity)) agent.activitySince = Date.now();
+    if (busy && agent.memory) agent.memory = { ...agent.memory, used: agent.memory.used + 900 };
   }
 
   function put(id, item) {
@@ -167,6 +177,8 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       effort: USUAL_EFFORT,
       createdAt: now - (40 - serial) * MIN,
       updatedAt: now,
+      busySince: status === 'working' && !extra.elsewhere ? now - 3.2 * MIN : 0,
+      activitySince: status === 'working' && !extra.elsewhere ? now - 0.4 * MIN : 0,
       helpers: [],
       pending: null,
       pendingCount: 0,

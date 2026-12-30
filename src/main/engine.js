@@ -808,6 +808,8 @@ export class Engine extends EventEmitter {
       appEffort: '',
       state: 'idle', // idle | working | done | error. "needs" comes from pendings
       activity: '',
+      busySince: 0, // when this turn began, and what it is doing now
+      activitySince: 0,
       items: null, // read from disk when first needed
       pendings: new Map(),
       helpers: null,
@@ -929,6 +931,8 @@ export class Engine extends EventEmitter {
       status,
       activity,
       elsewhere,
+      busySince: status === 'working' ? agent.busySince : 0,
+      activitySince: status === 'working' && agent.busySince ? agent.activitySince : 0,
       canOpen: agent.sessionId !== '',
       mode: agent.mode,
       model: this.#modelOf(agent),
@@ -951,6 +955,9 @@ export class Engine extends EventEmitter {
 
   #set(agent, changes) {
     if (Object.entries(changes).every(([key, value]) => agent[key] === value)) return;
+    const { state = agent.state, activity = agent.activity } = changes;
+    if (state !== agent.state) agent.busySince = state === 'working' ? Date.now() : 0;
+    if (state !== agent.state || activity !== agent.activity) agent.activitySince = Date.now();
     Object.assign(agent, changes);
     this.#changed(agent);
   }

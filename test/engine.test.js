@@ -8,6 +8,7 @@ import { Engine } from '../src/main/engine.js';
 import { makeFolder, renameEmptyFolder } from '../src/main/folders.js';
 import { Saves } from '../src/main/saves.js';
 import { EFFORTS, nearestEffort } from '../src/renderer/efforts.js';
+import { ticking } from '../src/renderer/ui/words.js';
 import { delta, fakeClaude, ok, open, says, start, tick } from './fakes.js';
 
 function setup({ dir = mkdtempSync(path.join(tmpdir(), 'eh-test-')), ...rest } = {}) {
@@ -419,4 +420,22 @@ test('a folder keeps its name once it is in use, and a chosen name is never repl
   engine.send(own.id, 'Fix the tests');
   assert.equal(find(own.id).name, 'Fix the tests');
   assert.equal(find(own.id).cwd, chosen);
+});
+test('it is known since when a turn and what it does now are going on', async () => {
+  const { engine, runs } = setup();
+  const agent = () => engine.list()[0];
+  const before = Date.now();
+  await engine.create({ prompt: 'Go' });
+  const { busySince, activitySince } = agent();
+  assert.ok(busySince >= before && activitySince >= before);
+  await tick(15);
+  runs[0].say(says('m1', { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.md' } }));
+  await tick();
+  assert.equal(agent().busySince, busySince);
+  assert.ok(agent().activitySince > activitySince);
+  runs[0].say(ok);
+  await tick();
+  assert.deepEqual([agent().busySince, agent().activitySince], [0, 0]);
+  engine.shutdown();
+  assert.deepEqual([0, 9_900, 760_000, 3_725_000, -5].map(ticking), ['0:00', '0:09', '12:40', '1:02:05', '0:00']);
 });

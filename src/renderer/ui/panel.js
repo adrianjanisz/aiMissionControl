@@ -8,7 +8,7 @@ import { createPictures, createViewer } from './pictures.js';
 import { createRequest } from './request.js';
 import { createSearch } from './search.js';
 import { createTranscript } from './transcript.js';
-import { MODES, baseName, statusWord, stillRuns } from './words.js';
+import { MODES, baseName, statusWord, stillRuns, ticking } from './words.js';
 
 const MIN_WIDTH = 360;
 const START_WIDTH = 460;
@@ -26,7 +26,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   const statusIcon = h('span', { class: 'head-status-icon' });
   const statusName = h('span', { class: 'head-status-word' });
   const activity = h('span', { class: 'head-activity' });
-  const status = h('p', { class: 'head-status' }, statusIcon, statusName, activity);
+  const time = h('span', { class: 'head-time' });
+  const status = h('p', { class: 'head-status' }, statusIcon, statusName, time, activity);
   const folderName = h('span');
   const folder = button({ class: 'head-link' }, icon('folder'), folderName);
   const claudeWord = h('span');
@@ -293,6 +294,26 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
   });
 
   // --- Drawing ---
+  function drawTime() {
+    const it = agent();
+    setText(time, it?.busySince ? ticking(Date.now() - it.busySince) : '');
+  }
+
+  let clock = 0;
+  /** Runs only while there is a time to show. */
+  function keepTime() {
+    drawTime();
+    const runs = Boolean(agent()?.busySince);
+    if (runs === (clock !== 0)) return;
+    clearInterval(clock);
+    clock = runs
+      ? setInterval(() => {
+          drawTime();
+          transcript.tick();
+        }, 1000)
+      : 0;
+  }
+
   function drawHeader() {
     const it = agent();
     if (!it) return;
@@ -314,7 +335,8 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     picker.set({ model: it.model ?? '', effort: it.effort, busy: isRunning(it) });
     deletion?.setBusy(isRunning(it) || stillRuns(it));
     composer.setStatus(it.status, it.elsewhere);
-    transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null);
+    keepTime();
+    transcript.setActivity(it.status === 'working' ? it.activity || 'Working' : null, it.activitySince);
   }
 
   function drawRequest() {
@@ -433,6 +455,7 @@ export function createPanel({ store, bridge, models, blocked, onInset }) {
     viewer.close();
     current = null;
     request = null;
+    keepTime();
     el.classList.remove('open');
     onInset(0);
     if (!hadFocus) return;

@@ -3,9 +3,11 @@ import { button, h, icon, setText } from './dom.js';
 import { createMarkdown } from './markdown.js';
 import { createTop } from './older.js';
 import { createToolRun } from './toolrun.js';
+import { ticking } from './words.js';
 
 const CHUNK = 50;
 const TRIM_AT = 200;
+const LONG = 10_000; // ms. How long something takes before it is worth saying
 
 function createUserMessage(block, pictures) {
   const text = h('div', { class: 'msg-user-text' });
@@ -63,7 +65,8 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
   const top = createTop({ retry: () => askOlder() });
   const message = h('div', { class: 'talk-message', hidden: true });
   const activity = h('span');
-  const tail = h('div', { class: 'talk-tail', hidden: true }, icon('working'), activity);
+  const time = h('span', { class: 'talk-tail-time' });
+  const tail = h('div', { class: 'talk-tail', hidden: true }, icon('working'), activity, time);
   const inner = h('div', { class: 'talk-inner' }, message, top.el, list, tail);
   const scroller = h('div', { class: 'talk-scroll', role: 'region', 'aria-label': 'Conversation', tabindex: 0 }, inner);
   const jump = button({ class: 'talk-jump', hidden: true }, icon('down'), 'Jump to latest');
@@ -79,6 +82,7 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
   let lastTop = 0;
   let frame = 0;
   let doing = null;
+  let since = 0; // when that began, or 0 when it is not known
   let older = false; // there can be more before blocks[0], which the page does not have yet
   let asking = null;
   const dirty = new Set();
@@ -215,6 +219,12 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
     const busy = end?.status === 'running' || end?.streaming;
     tail.hidden = doing === null || Boolean(busy) || apart;
     if (doing !== null) setText(activity, doing);
+    drawTime();
+  }
+
+  function drawTime() {
+    const took = Date.now() - since;
+    setText(time, !tail.hidden && since > 0 && took >= LONG ? ticking(took) : '');
   }
 
   scroller.addEventListener(
@@ -406,10 +416,13 @@ export function createTranscript(pictures, { loadOlder = async () => false, onDr
       queue();
     },
 
-    /** What the agent is doing right now, or null when it is not working. */
-    setActivity(text) {
+    /** What the agent is doing right now and since when, or null when it is not working. */
+    setActivity(text, from = 0) {
       doing = text;
+      since = from;
       queue();
     },
+    /** Once a second while it works. */
+    tick: drawTime,
   };
 }

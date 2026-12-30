@@ -56,6 +56,8 @@ interface Agent {
   effort: Effort;          // always a level, also while the model has none to choose from
   createdAt: number;       // ms
   updatedAt: number;       // ms
+  busySince: number;       // ms, when this turn began. 0 when it is not working here
+  activitySince: number;   // ms, when `activity` began. 0 as well then
   helpers: Helper[];       // drawn as moons. Finished ones stay for a few seconds
   pending: Pending | null; // the oldest unanswered request
   pendingCount: number;

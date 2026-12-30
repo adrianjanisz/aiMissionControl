@@ -823,6 +823,15 @@
   color: var(--working);
 }
 
+/* How long it has been going on */
+.eh-ui .head-time,
+.eh-ui .talk-tail-time {
+  flex: none;
+  color: var(--text-faint);
+  font: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .eh-ui .talk-jump {
   position: absolute;
   bottom: 12px;
