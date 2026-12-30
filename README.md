@@ -29,6 +29,7 @@ The first time, press **Sign in to Claude**. Agents count towards the same limit
 - **Stop** ends what Claude is doing right now. What runs in the background goes on.
 - Helpers and background commands are listed above the message box. Click one to see what it has done so far, or stop just that one.
 - While you do something else, a notification tells you when an agent has finished or needs you. Click it to open that chat. Several come one after the other.
+- If the window ever crashes it comes back by itself, with the same chat open. The agents keep working.
 - The window opens where you left it, on the same monitor and at the same size.
 - Right-click a text field for Cut, Copy, Paste and spelling suggestions, or a link to copy its address.
 - Ctrl+plus and Ctrl+minus make the text and controls larger or smaller, and so does Ctrl with the mouse wheel over a chat. Ctrl+0 goes back to 100%.

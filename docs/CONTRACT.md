@@ -19,6 +19,7 @@ src/main/       Node side: window, agent engine, saving to disk
   changes.js    What an edit did to a file, line by line
   older.js      What was said before Claude Code shortened a chat, from its file
   waiting.js    What to say while Claude's servers do not answer
+  recover.js    Loads the page again when it crashes
 src/preload.cjs The only door between the two sides (window.bridge)
 src/renderer/   The page
   index.html, app.js, store.js, mock-bridge.js, theme.css

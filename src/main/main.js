@@ -19,6 +19,7 @@ import { Notices } from './notices.js';
 import { Pictures } from './pictures.js';
 import { APP_URL, registerScheme, serveApp } from './protocol.js';
 import { askQuietly } from './quiet.js';
+import { recoverFrom } from './recover.js';
 import { Saves } from './saves.js';
 import { Speech } from './speech.js';
 import { placeWindow, SMALLEST, WindowState } from './window-state.js';
@@ -54,7 +55,7 @@ let quitting = false;
 const icon = (name) => nativeImage.createFromPath(path.join(ROOT, 'assets', name));
 
 function tell(event) {
-  if (win && !win.isDestroyed()) win.webContents.send('event', event);
+  if (win && !win.isDestroyed() && !win.webContents.isCrashed()) win.webContents.send('event', event);
 }
 
 function show(id) {
@@ -299,6 +300,21 @@ function callOver(id, title, content) {
 
 // ---- Window ----
 
+/** The page crashed again and again. */
+async function askToTryAgain() {
+  if (!win) return false;
+  const { response } = await dialog.showMessageBox({
+    type: 'error',
+    title: NAME,
+    message: 'The window keeps crashing.',
+    detail: 'Your agents are not affected and go on working. Updating the driver of your graphics card often helps.',
+    buttons: ['Try again', 'Leave it'],
+    cancelId: 1,
+    noLink: true,
+  });
+  return response === 0;
+}
+
 const TITLE_BAR = { color: 'rgba(0, 0, 0, 0)', symbolColor: '#a9b3c4', height: 40 };
 
 /** Shows a menu at a point of the window. */
@@ -347,6 +363,7 @@ function createWindow() {
   win.on('show', () => tell({ type: 'away', away: false }));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  recoverFrom(win.webContents, { reload: () => win?.webContents.reload(), giveUp: askToTryAgain });
   // Links and the map deal with the right button themselves, so this is not called for them.
   win.webContents.on('context-menu', (_event, params) => popUp(editMenu(params, win.webContents), params));
 

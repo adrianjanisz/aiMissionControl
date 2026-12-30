@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { test } from 'node:test';
+import { recoverFrom } from '../src/main/recover.js';
+import { tick } from './fakes.js';
+
+test('a crashed page is loaded again, but not for ever', async () => {
+  const contents = new EventEmitter();
+  const quiet = console.error;
+  console.error = () => {};
+  let loaded = 0;
+  let asked = 0;
+  let answer = false;
+  let time = 0;
+  recoverFrom(contents, { reload: () => loaded++, giveUp: async () => { asked++; return answer; }, now: () => time });
+  const crash = async (reason = 'crashed') => { contents.emit('render-process-gone', {}, { reason }); await tick(); };
+  await crash('clean-exit');
+  assert.equal(loaded, 0);
+  for (let n = 0; n < 3; n++) await crash();
+  assert.deepEqual([loaded, asked], [3, 0]);
+  await crash();
+  assert.deepEqual([loaded, asked], [3, 1]);
+  answer = true;
+  await crash();
+  assert.deepEqual([loaded, asked], [4, 2]);
+  time = 10 * 60_000;
+  for (let n = 0; n < 3; n++) await crash();
+  assert.deepEqual([loaded, asked], [7, 2]);
+  console.error = quiet;
+});

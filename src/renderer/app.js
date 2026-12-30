@@ -45,4 +45,7 @@ bridge.onEvent((event) => {
   if (event.type === 'open') store.select(event.id);
 });
 
+// After a crash or F5 the page comes back with the chat that was open. A newly opened app starts at the map.
+const OPEN = 'mission-control.open';
 await store.load();
+if (before && store.selected === null) store.select(before);
