@@ -2,9 +2,21 @@
 
 A star map of your Claude agents. Each one is a world orbiting a black hole: see who is working, fly to one, and prompt it.
 
+![The map: planets around a black hole, one for each Claude agent, with labels that say what it is doing](docs/map.jpg)
+
+Click a planet to open its chat:
+
+![An open chat next to its planet, with the conversation, two helpers at work and the message box](docs/chat.jpg)
+
+The pictures show the demo, with made-up agents.
+
 ## Run it
 
+It is made for Windows, and has only been tested on Windows 10. You need [Node.js](https://nodejs.org) 22.12 or newer, and a Claude plan that includes Claude Code. The demo needs no plan.
+
 ```
+git clone https://github.com/adrianjanisz/AIMissionControl.git
+cd AIMissionControl
 npm install
 npm start
 ```
@@ -104,3 +116,5 @@ A soft sound tells you when an agent has finished, a clearer one when it needs y
 There is no build step. Change a file, press F5 for the page (or reopen the app for `src/main`), and see it. F12 opens developer tools.
 
 `npm test` runs the engine tests. [docs/CONTRACT.md](docs/CONTRACT.md) explains how the parts fit together.
+
+This is a personal project, not made or endorsed by Anthropic.
