@@ -15,8 +15,8 @@ The pictures show the demo, with made-up agents.
 It is made for Windows, and has only been tested on Windows 10. You need [Node.js](https://nodejs.org) 22.12 or newer, and a Claude plan that includes Claude Code. The demo needs no plan.
 
 ```
-git clone https://github.com/adrianjanisz/AIMissionControl.git
-cd AIMissionControl
+git clone https://github.com/adrianjanisz/aiMissionControl.git
+cd aiMissionControl
 npm install
 npm start
 ```
