@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ClaudeChats, paced, plain } from '../src/main/chats.js';
+import { ClaudeChats, busiest, paced, plain } from '../src/main/chats.js';
 import { ClaudeApp, appData } from '../src/main/claude-app.js';
 import { itemsFromRows, lastTime, rowsAfter } from '../src/main/history.js';
 
@@ -84,6 +84,14 @@ test('only a real chat id is ever handed to another program', async () => {
   const chats = new ClaudeChats({ sdk: {}, claude: 'nothing', env: {}, home: '' });
   await assert.rejects(chats.handOver('--help & calc', 'C:\\'), /no valid id/);
   assert.equal(plain('\u001b[2J\u001b[1;1H\u001b]0;title\u0007\u001b[31mNot  signed in\u001b[0m\r\n'), 'Not signed in');
+});
+
+test('a chat that is open in two places counts as the busiest one', () => {
+  const rows = (...all) => all.map((status) => ({ sessionId: 'a', status }));
+  assert.equal(busiest(rows('busy', 'idle')).get('a'), 'busy');
+  assert.equal(busiest(rows('idle', 'waiting', 'idle')).get('a'), 'waiting');
+  assert.equal(busiest(rows('idle')).get('a'), 'idle');
+  assert.equal(busiest([]).has('a'), false);
 });
 
 test('a busy folder causes one look at a time, and never misses the last change', async () => {

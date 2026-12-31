@@ -1,7 +1,7 @@
 // The chats Claude Code keeps on this PC. The Claude app, the terminal and this app all use the same ones.
 import { execFile, spawn } from 'node:child_process';
 import { createReadStream, watch } from 'node:fs';
-import { readdir } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { ChatFiles } from './older.js';
@@ -9,6 +9,14 @@ import { ChatFiles } from './older.js';
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const REST = 1_000; // the least time between two looks at the chats
 const OPEN_REST = 400; // the same for which ones are open. That changes seldom, and has to show at once
+
+/** chat id -> what is going on there. A chat that is open more than once counts as the busiest of them. */
+export function busiest(rows) {
+  const order = ['idle', 'waiting', 'busy'];
+  const open = new Map();
+  for (const { sessionId: id, status } of rows) if (order.indexOf(status) >= order.indexOf(open.get(id))) open.set(id, status);
+  return open;
+}
 
 export class ClaudeChats {
   #sdk;
@@ -114,15 +122,25 @@ export class ClaudeChats {
   /** Which chats are open in other Claude windows: id -> 'busy', 'waiting' (for the user) or 'idle'. */
   open() {
     return new Promise((done, fail) => {
-      execFile(this.#claude, ['agents', '--json'], { env: this.#env, windowsHide: true, timeout: 15_000 }, (error, stdout) => {
+      execFile(this.#claude, ['agents', '--json'], { env: this.#env, windowsHide: true, timeout: 15_000 }, async (error, stdout) => {
         try {
           const rows = JSON.parse(stdout).filter((row) => row.sessionId && row.status);
-          done(new Map(rows.map((row) => [row.sessionId, row.status])));
+          const ours = await Promise.all(rows.map((row) => row.status === 'idle' && this.#isProgram(row.pid)));
+          done(busiest(rows.filter((_, n) => !ours[n])));
         } catch {
           fail(error ?? new Error('Claude did not say which chats are open.'));
         }
       });
     });
+  }
+
+  /** The chats that run here are on that list too. The list does not say so, but Claude Code's note about the process does. */
+  async #isProgram(pid) {
+    try {
+      return /^sdk/.test(JSON.parse(await readFile(path.join(this.#home, 'sessions', `${pid}.json`), 'utf8')).entrypoint);
+    } catch {
+      return false; // then it counts as another window
+    }
   }
 
   /** Opens a chat in the Claude app. It is the same chat there, not a copy. */
