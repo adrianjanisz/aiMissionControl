@@ -132,14 +132,14 @@ test('names follow the Claude app, but a name given here stays', async () => {
   const { engine, chats, names } = setup();
   chats.add('a', 'Slip app');
   await engine.syncChats(chats.list());
-  chats.change('a', { title: 'Parlay slips' });
+  chats.change('a', { title: 'Packing lists' });
   await engine.syncChats(chats.list());
-  assert.deepEqual(names(), ['Parlay slips']);
-  engine.rename('a', 'My slips');
-  assert.deepEqual(chats.renamed, [['a', 'My slips']]);
-  chats.change('a', { title: 'Parlay slips' }); // the Claude app writes its own name back
+  assert.deepEqual(names(), ['Packing lists']);
+  engine.rename('a', 'My lists');
+  assert.deepEqual(chats.renamed, [['a', 'My lists']]);
+  chats.change('a', { title: 'Packing lists' }); // the Claude app writes its own name back
   await engine.syncChats(chats.list());
-  assert.deepEqual(names(), ['My slips']);
+  assert.deepEqual(names(), ['My lists']);
   chats.change('a', { title: 'Named there on purpose' });
   await engine.syncChats(chats.list());
   assert.deepEqual(names(), ['Named there on purpose']);
@@ -438,13 +438,13 @@ test('going back to an earlier message in the Claude app keeps the planet and sh
   chats.add('a', 'Slip app');
   await engine.syncChats(chats.list());
   await engine.watch('a');
-  engine.rename('a', 'My slips');
+  engine.rename('a', 'My lists');
   chats.lose('a'); // the list leaves out older copies
-  chats.add('b', 'My slips', { before: ['a'] });
+  chats.add('b', 'My lists', { before: ['a'] });
   chats.write('b', 'user', 'Another way');
   events.length = 0;
   await engine.syncChats(chats.list());
-  assert.deepEqual(names(), ['My slips']);
+  assert.deepEqual(names(), ['My lists']);
   assert.equal(events.some((event) => event.type === 'removed'), false);
   assert.deepEqual(events.filter((event) => event.type === 'history'), [{ type: 'history', id: 'a' }]);
   assert.deepEqual(texts('a'), ['Build the slip app', 'Built.', 'Another way']);

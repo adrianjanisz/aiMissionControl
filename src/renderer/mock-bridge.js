@@ -94,14 +94,14 @@ const HELPER_STEPS = [
 ];
 
 const PLAN = [
-  '# Three new skins for the karambit',
-  '**Goal:** every skin works in the shop and in the inventory, without changing the knife itself.',
+  '# Three new skins for the cutlass',
+  '**Goal:** every skin works in the shop and in the inventory, without changing the sword itself.',
   '## What changes',
   '1. Add `Frostbite`, `Ember` and `Night market` to `src/skins.luau`, with a price and a rarity each',
   '2. Make a small preview for each one, in the same style as the four that are there',
   '3. Show them in the shop, newest first',
   '## What stays',
-  '- The knife’s model and animations\n- Prices of skins people already own',
+  '- The sword’s model and animations\n- Prices of skins people already own',
   '| Skin | Rarity | Price |\n|---|---|---:|\n| Frostbite | Rare | 450 |\n| Ember | Epic | 900 |\n| Night market | Legendary | 1,800 |',
   '## How I check it',
   'Run the tests, then buy each skin once with a test account:\n\n```sh\nrojo build && lune run test\n```',
@@ -334,13 +334,13 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       command('Serve the site', 11, 'npx serve . --listen 5173', 'Serving!\n\n- Local:    http://localhost:5173\n- Network:  http://192.168.1.20:5173\n\n'),
     ] }],
     ['Chem lab report', 'done', { activity: 'Finished' }],
-    ['Roblox karambit pass', 'working', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', activity: 'In the Claude app', elsewhere: 'busy' }],
-    ['Karambit skins', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\petryk-game', mode: 'plan', activity: 'Has a plan for you', pending: plan(), pendingCount: 1 }],
-    ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
-    ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', activity: 'Still running: Test every season since 2010', helpers: [
+    ['Cutlass animations', 'working', { cwd: 'C:\\Users\\you\\Desktop\\pirate-game', activity: 'In the Claude app', elsewhere: 'busy' }],
+    ['Cutlass skins', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\pirate-game', mode: 'plan', activity: 'Has a plan for you', pending: plan(), pendingCount: 1 }],
+    ['NFL model tweaks', 'needs', { cwd: 'C:\\Users\\you\\Desktop\\football-model', activity: 'Wants to run a command', pending: permission(), pendingCount: 1 }],
+    ['Fix the lineup import', 'done', { cwd: 'C:\\Users\\you\\Desktop\\football-model', activity: 'Still running: Test every season since 2010', helpers: [
       command('Test every season since 2010', 74, 'python -m backtest --from 2010 --to 2026 --workers 6', '2010  ok\n2011  ok\n2012  ok\n'),
     ] }],
-    ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\nfl-algorithms', used: 18 * MIN }],
+    ['Read last season', 'idle', { cwd: 'C:\\Users\\you\\Desktop\\football-model', used: 18 * MIN }],
     ['Discord bot', 'error', { activity: 'Stopped with an error' }],
     ['Summer budget', 'idle', { used: 3 * DAY }],
     ['Spanish flashcards', 'working', { activity: 'Writing deck-04.csv', helpers: [helper('Check accents', 0.5, 'Check the accents in every deck.', 2)] }],
@@ -355,7 +355,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
     if (name === 'Chem lab report') addEarlier(id);
   }
 
-  for (const { id, name } of agents.values()) if (name === 'Karambit skins') drafts.set(id, { text: 'Can you also make a gold one', pictures: [], files: [] });
+  for (const { id, name } of agents.values()) if (name === 'Cutlass skins') drafts.set(id, { text: 'Can you also make a gold one', pictures: [], files: [] });
 
   /** One chat has pictures: two that were sent, and what the agent looked at. Drawn when it is first opened. */
   let drawn = false;

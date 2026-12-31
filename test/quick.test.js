@@ -36,18 +36,18 @@ test('the beginning of a word counts more than its middle, and a piece of a word
 });
 
 test('case, accents and the order of the words do not matter', () => {
-  const chats = [chat('Trip to Kraków'), chat('Straße zählen'), chat('Karambit skins')];
+  const chats = [chat('Trip to Kraków'), chat('Straße zählen'), chat('Cutlass skins')];
   assert.deepEqual(names(chats, 'krakow'), ['Trip to Kraków']);
   assert.deepEqual(names(chats, 'KRAKÓW trip'), ['Trip to Kraków']);
   assert.deepEqual(names(chats, 'zahl'), ['Straße zählen']);
-  assert.deepEqual(names(chats, ' karam   skin '), ['Karambit skins']);
+  assert.deepEqual(names(chats, ' cutl   skin '), ['Cutlass skins']);
 });
 
 test('the folder is found too, but the name comes first', () => {
   const chats = [
-    chat('Read last season', { cwd: 'C:\\code\\nfl-algorithms' }),
+    chat('Read last season', { cwd: 'C:\\code\\nfl-model' }),
     chat('NFL tweaks', { cwd: 'C:\\code\\model' }),
-    chat('Skins', { cwd: 'C:\\nfl\\petrykGame' }),
+    chat('Skins', { cwd: 'C:\\nfl\\pirateGame' }),
     chat('Other', { cwd: 'C:\\code\\other' }),
   ];
   assert.deepEqual(names(chats, 'nfl'), ['NFL tweaks', 'Read last season']); // only the last part of the path

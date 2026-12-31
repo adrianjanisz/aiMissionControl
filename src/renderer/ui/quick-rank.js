@@ -12,7 +12,7 @@ const NOISE = 0.5; // what fits this much worse than the best one only has the l
 
 const LETTER = /[\p{L}\p{N}]/u;
 
-/** Whether a word begins here. "karambitSkins" is two of them. */
+/** Whether a word begins here. "cutlassSkins" is two of them. */
 function begins(text, at) {
   const [before, here] = [text[at - 1] ?? '', text[at] ?? ''];
   return LETTER.test(here) && (!LETTER.test(before) || (/\p{Ll}/u.test(before) && /\p{Lu}/u.test(here)));

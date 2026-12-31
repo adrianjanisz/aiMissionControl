@@ -6,8 +6,8 @@ import { System, folderKey } from '../src/renderer/space/systems.js';
 
 test('chats share a system when they work in the same folder, however it is written', () => {
   const key = (cwd, id = 'x') => folderKey({ id, cwd });
-  assert.equal(key('C:\\Users\\me\\Slips'), key('c:/users/me/slips/'));
-  assert.notEqual(key('C:\\Users\\me\\Slips'), key('C:\\Users\\me\\Slips\\web'));
+  assert.equal(key('C:\\Users\\me\\Lists'), key('c:/users/me/lists/'));
+  assert.notEqual(key('C:\\Users\\me\\Lists'), key('C:\\Users\\me\\Lists\\web'));
   assert.notEqual(key('', 'a'), key('', 'b'));
 });
 
