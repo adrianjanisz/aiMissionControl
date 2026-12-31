@@ -131,11 +131,11 @@ test('names are not listed without end', () => {
 // ---- The whole way ----
 
 /** An engine with a stand-in for Claude Code that writes a file like the real one: it leaves the old way with the next message. */
-function setup({ dir = newFolder(), cwd = newFolder(), file = { rows: [] } } = {}) {
+function setup({ dir = newFolder(), cwd = newFolder(), file = { rows: [] }, open = new Map() } = {}) {
   const claude = fakeClaude();
   const trashed = [];
   const chats = {
-    open: async () => new Map(),
+    open: async () => open,
     read: async () => structuredClone(file.rows),
     changedAt: async () => file.changedAt ?? 1,
     rename: async () => {},
@@ -171,7 +171,7 @@ function setup({ dir = newFolder(), cwd = newFolder(), file = { rows: [] } } = {
     await tick();
     return uuid;
   }
-  return { claude, engine, events, file, dir, cwd, turn, trashed };
+  return { claude, engine, events, file, open, dir, cwd, turn, trashed };
 }
 
 const change = (cwd, was) => ({
@@ -189,7 +189,7 @@ test('going back takes the message out, and Claude goes on from before it', asyn
   const two = await turn(id, 'Two');
   const three = await turn(id, 'Three');
   assert.deepEqual(await engine.places(id), [one, two, three]);
-  assert.deepEqual(await engine.lookBack(id, two), { messages: 2, steps: 0, edits: false, first: false, shared: false, files: null, unsure: false });
+  assert.deepEqual(await engine.lookBack(id, two), { messages: 2, steps: 0, edits: false, first: false, shared: false, held: false, files: null, unsure: false });
   events.length = 0;
   assert.deepEqual(await engine.goBack(id, two), { text: 'Two', pictures: [], files: [] });
   assert.equal(events.at(-1).type, 'history');
@@ -457,6 +457,55 @@ test('when it goes on in the Claude app after all, Claude knows everything again
   engine.shutdown();
 });
 
+test('while the Claude app has the chat open, going back makes this one a chat of its own', async () => {
+  const first = await imported();
+  assert.equal((await first.engine.lookBack('c', 'u2')).held, false);
+  first.open.set('c', 'idle');
+  assert.equal((await first.engine.lookBack('c', 'u2')).held, true);
+  assert.equal((await first.engine.lookBack('c', 'u1')).held, false); // that starts a new chat anyway
+  await first.engine.goBack('c', 'u3');
+  assert.match(texts(first.engine, 'c').at(-1), /The Claude app keeps the old chat/);
+  assert.deepEqual((await first.engine.places('c')).length, 2); // it can still go back further
+  await first.engine.goBack('c', 'u2');
+  await first.engine.shutdown();
+
+  // What happens in the old chat from now on is not about this one, not even after a restart.
+  first.file.rows.push(you('u4', 'Written there'), reply('a4'));
+  first.file.changedAt = 5;
+  const { engine, claude } = setup(first);
+  const chat = { id: 'c', title: 'Slip app', cwd: first.cwd, mode: '', model: '', effort: '', createdAt: 1, updatedAt: 5, archived: false, byPerson: true, listed: null, before: [] };
+  await engine.syncChats([chat, { ...chat, id: 'd', before: ['c'] }]);
+  await engine.watch('c');
+  assert.deepEqual(engine.list().map((agent) => agent.id), ['c', 'd']); // when you go back over there too, that is another chat
+  assert.ok(!texts(engine, 'c').includes('Written there'));
+  await engine.send('c', 'Other two');
+  const { options } = claude.runs[0];
+  assert.deepEqual([options.resume, options.resumeSessionAt, options.forkSession], ['c', 'a1', true]);
+  claude.runs[0].say({ type: 'system', subtype: 'init', session_id: 'mine' });
+  claude.runs[0].say({ ...start('m1'), session_id: 'mine' });
+  claude.runs[0].say({ ...ok, session_id: 'mine' });
+  await tick();
+  await engine.openInClaude('c'); // the new one, and nothing is in the way of that
+  await engine.send('c', 'Three');
+  assert.deepEqual([claude.runs.at(-1).options.resume, claude.runs.at(-1).options.resumeSessionAt], ['mine', undefined]);
+  engine.shutdown();
+});
+
+test('the two also part when the chat was opened in the Claude app after going back', async () => {
+  const { engine, claude, open } = await imported();
+  await engine.goBack('c', 'u2');
+  open.set('c', 'idle');
+  await engine.send('c', 'Other two');
+  assert.match(texts(engine, 'c').at(-2), /^The Claude app keeps the old chat/);
+  assert.equal(claude.runs[0].options.forkSession, true);
+  claude.runs[0].say({ ...ok, subtype: 'error_during_execution', is_error: true, session_id: 'nothing', errors: ['No message found with message.uuid of: a1'] });
+  claude.runs[0].die();
+  await tick();
+  await engine.send('c', 'Again'); // that did not work, so it is the same chat as before
+  assert.deepEqual([claude.runs.at(-1).options.resume, claude.runs.at(-1).options.forkSession], ['c', undefined]);
+  engine.shutdown();
+});
+
 test('going back is off when something new was said in the Claude app that you have not seen', async () => {
   const { engine, file } = await imported();
   clock = Date.now();
@@ -483,6 +532,7 @@ test('what is asked first is said in plain words', () => {
   assert.equal(forgotten({ messages: 1, steps: 0 }), 'Claude forgets this message and everything after it. The message goes back into the message box.');
   assert.match(forgotten({ messages: 3, steps: 1, shared: true }), /: 2 more messages and 1 step\..*until you send a message here\.$/);
   assert.match(forgotten({ messages: 1, steps: 4, first: true, shared: true }), /: 4 steps\..*starts over\. The Claude app keeps the old chat\.$/);
+  assert.match(forgotten({ messages: 1, steps: 0, shared: true, held: true }), /keeps the old one and the two go separate ways\. You can open this one there again afterwards\.$/);
   assert.match(noFiles({ edits: false }), /has not changed any files/);
   assert.match(noFiles({ edits: true, unsure: true }), /could not be checked/);
   assert.match(noFiles({ edits: true, files: null }), /kept no copies/);

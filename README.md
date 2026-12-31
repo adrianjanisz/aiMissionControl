@@ -50,7 +50,7 @@ Point at one of your own messages and press the arrow next to it (Tab gets there
 - Only files Claude edited itself can be undone. What commands or helpers changed stays, and so do files from before this version of the app.
 - Your own changes in those files are undone too, so the app keeps a copy of them first. **Put the files back** in the chat brings everything back. The copies stay in `%APPDATA%/AI Mission Control/undone` for 30 days, or until you delete the chat.
 - There is no arrow while Claude is at work, on messages from before Claude shortened the chat, and on ones it read in the middle of a step.
-- For a chat that is also in the Claude app, the app still shows everything until you send your next message here. If you go back to its very first message, the two go separate ways.
+- For a chat that is also in the Claude app, the app still shows everything until you send your next message here. If the chat is open there, or was in the last half hour, the two go separate ways: the Claude app keeps the old chat, and **Open in Claude** brings the new one over as well. The same goes for going back to its very first message.
 
 ## Pictures and files
 

@@ -100,7 +100,7 @@ export function leftOf(rows, back) {
   const from = back ? rows.findIndex((row) => row.uuid === back.row) : -1;
   if (from < 0) return { rows, rest: [], went: false, landed: rows.length > 0 };
   const rest = rows.slice(from);
-  const went = lastTime(rest) > back.at;
+  const went = !back.apart && lastTime(rest) > back.at; // once the two have parted, what happens there is no longer about this one
   return { rows: went ? rows : rows.slice(0, from), rest, went, landed: false };
 }
 

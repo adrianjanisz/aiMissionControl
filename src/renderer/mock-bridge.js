@@ -502,7 +502,7 @@ export function createMockBridge({ count = 9, live = true, signedIn = true, spee
       const sum = (what) => edits.reduce((total, item) => total + item.change[what], 0);
       const names = [...new Set(edits.map((item) => item.detail))];
       return {
-        messages: count('user'), steps: count('tool'), edits: edits.length > 0, first: items.get(id)[0].id === itemId, shared: false,
+        messages: count('user'), steps: count('tool'), edits: edits.length > 0, first: items.get(id)[0].id === itemId, shared: false, held: false,
         files: names.length ? { names, added: sum('removed'), removed: sum('added'), missed: 0 } : null, unsure: false,
       };
     },

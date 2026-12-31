@@ -182,11 +182,13 @@ export function summarizeSteps(steps) {
 export const several = (count, one, many) => (count === 1 ? `1 ${one}` : `${count.toLocaleString()} ${many}`);
 
 /** What Claude no longer knows after going back to a message. */
-export function forgotten({ messages, steps, first, shared }) {
+export function forgotten({ messages, steps, first, shared, held }) {
   const more = [messages > 1 && several(messages - 1, 'more message', 'more messages'), steps > 0 && several(steps, 'step', 'steps')].filter(Boolean);
   const said = [`Claude forgets this message and everything after it${more.length ? `: ${more.join(' and ')}` : ''}. The message goes back into the message box.`];
   if (first) said.push('Nothing comes before it, so Claude starts over.');
-  if (shared) said.push(first ? 'The Claude app keeps the old chat.' : 'The Claude app still shows it until you send a message here.');
+  if (shared && first) said.push('The Claude app keeps the old chat.');
+  else if (held) said.push('The Claude app has this chat open, so it keeps the old one and the two go separate ways. You can open this one there again afterwards.');
+  else if (shared) said.push('The Claude app still shows it until you send a message here.');
   return said.join(' ');
 }
 

@@ -261,6 +261,7 @@ interface LookBack {
   steps: number;           // and steps
   first: boolean;          // nothing comes before it, so Claude starts a new chat
   shared: boolean;         // the Claude app has this chat too
+  held: boolean;           // and has it open, so going back makes this one a chat of its own
   edits: boolean;          // Claude did something since then that can have changed files
   files: null | {          // null: there are no copies from then, or it could not be checked (`unsure`)
     names: string[];       // the files that would change, without the agent's folder
@@ -337,7 +338,8 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
   after. The rest is still in the file. `older.js` finds the places where that happened and reads one stretch at a time,
   when the page asks. The SDK then works out which of those lines are the conversation, as it does for the newest part.
 - `shared` agents are imported, or were opened in the Claude app from here. Before each message the engine asks
-  `claude agents --json` whether the chat is busy, and adds what was said elsewhere since `syncedAt`.
+  `claude agents --json` whether the chat is busy, and adds what was said elsewhere since `syncedAt`. That list has our own
+  processes too. The quiet ones are left out by the `entrypoint` in `~/.claude/sessions/<pid>.json`.
 - If something was said elsewhere, the process open here is closed: it has not heard it, and going on would drop it.
   The Claude app does the same on its side when a chat changed while it was quiet there.
 - `claude-app.js` reads the Claude app's own list. It is not an official interface: it is never written to, and when it
@@ -365,6 +367,11 @@ Claude Code keeps every chat in `~/.claude/projects`. The engine reads those thr
   knows. The file only leaves the old way when that message is written, and keeps the old one. Until then the agent remembers it
   (`rewound`, saved too), and `leftOf` cuts what is read from the file. If the Claude app went on with the old way meanwhile,
   that counts, and the chat says so.
+- The Claude app keeps a chat open for 30 minutes after it was last used there. While it does, it only reads what was said
+  elsewhere if that follows on from the last message it knows. After going back it does not. And each process notes in the file
+  where the chat stands when it closes, so the old way would come back once the app lets go. So when the chat is open there
+  (`held`), the next message starts a copy (`forkSession`, with `rewound.apart` as the id of the old one), and the two part as
+  after `/clear`. The Claude app does the same when you go back there. Without going back, both can go on with the same file.
 - Before the first message there is nothing to resume at. Then the next message starts a new session, and a chat that the
   Claude app has too parts from it as after `/clear`.
 - Not possible: messages from before Claude shortened the chat, the first one after a summary if that comes right before it
